@@ -63,11 +63,13 @@ export function generateMap(rng) {
 }
 
 // Pixel position of a node on the 1280x720 map screen (boss at top, floor 0 at bottom).
+// Compact board (x 334..946) so the legend panel on the right never covers a node,
+// fixed 190px lane spacing so labels never collide horizontally, and 48px rows with
+// the type label drawn INSIDE each node (see drawMap) so rows never overlap either.
 export function nodePos(map, node) {
-  if (node.type === 'boss') return { x: 640, y: 108 };
+  if (node.type === 'boss') return { x: 640, y: 132 };
   const row = map.floors[node.floor];
-  const spread = Math.min(760, row.length * 210);
-  const x = row.length === 1 ? 640 : 640 - spread / 2 + (spread * node.lane) / (row.length - 1);
-  const y = 628 - node.floor * 52;
+  const x = 640 + (node.lane - (row.length - 1) / 2) * 190;
+  const y = 618 - node.floor * 48;
   return { x, y };
 }

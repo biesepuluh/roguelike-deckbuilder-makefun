@@ -26,6 +26,9 @@ function toast(msg) { st.message = msg; st.messageT = 3.2; }
 function floater(x, y, str, color = '#ffd97a', size = 32) {
   st.floaters.push({ x, y, str, color, size, age: 0, life: 1.25 });
 }
+// Enemy floaters spawn beside the body, never up in the banner/intent-plate zone
+// (y < 160): for the boss, e.y - 150*scale would land at y ~20, on top of both.
+const enemyFloaterY = (e, mult) => Math.max(e.y - mult * e.def.scale, 178);
 function burst(x, y, color, n = 16, speed = 190) {
   for (let i = 0; i < n; i++) {
     const a = Math.random() * Math.PI * 2, v = speed * (0.3 + Math.random() * 0.9);
@@ -148,7 +151,7 @@ function damageEnemy(e, raw, opts = {}) {
   e.hp -= dealt;
   e.flash = 0.16; e.shake = (Math.random() < 0.5 ? -1 : 1) * 7;
   st.stats.damageDealt += dealt;
-  floater(e.x + (Math.random() * 50 - 25), e.y - 118 * e.def.scale,
+  floater(e.x + (Math.random() * 50 - 25), enemyFloaterY(e, 118),
     blocked && !dealt ? `🛡 blocked` : `-${dealt}`, opts.burn ? '#ff9a3d' : '#ffd97a', dealt >= 16 ? 40 : 31);
   burst(e.x, e.y - 30, opts.burn ? '#ff7a33' : '#ffc857', dealt >= 14 ? 24 : 13);
   if (dealt >= 16) sfx.bigHit(); else if (dealt > 0) sfx.hit(); else sfx.block();
@@ -158,7 +161,7 @@ function damageEnemy(e, raw, opts = {}) {
     e.pattern = e.phase2Pattern; e.intentIdx = 0; e.intent = e.pattern[0];
     st.combat.banner = '☠ PHASE 2 — The Hollow Hour cracks open! +3 Strength!';
     st.combat.bannerT = 3;
-    floater(e.x, e.y - 210, 'PHASE 2!', '#ff5a4d', 44);
+    floater(e.x - 205, 205, 'PHASE 2!', '#ff5a4d', 44);
     burst(e.x, e.y - 60, '#ff5a2d', 42, 300); sfx.bigHit();
   }
   if (e.hp <= 0) {
@@ -220,9 +223,9 @@ function playCard(handIdx, targetIdx = -1) {
         damageEnemy(e, Math.max(0, raw));
       }
     }
-    if (e.hp > 0 && s.burn) { e.burn += s.burn; floater(e.x, e.y - 150 * e.def.scale, `🔥 Burn ${e.burn}`, '#ff9a3d', 25); sfx.burn(); }
-    if (e.hp > 0 && s.vuln) { e.vuln += s.vuln; floater(e.x, e.y - 150 * e.def.scale, `💔 Vuln ${e.vuln}`, '#ff8ac2', 25); }
-    if (e.hp > 0 && s.weak) { e.weak += s.weak; floater(e.x, e.y - 176 * e.def.scale, `🌀 Weak ${e.weak}`, '#c9a7ff', 25); }
+    if (e.hp > 0 && s.burn) { e.burn += s.burn; floater(e.x, enemyFloaterY(e, 150), `🔥 Burn ${e.burn}`, '#ff9a3d', 25); sfx.burn(); }
+    if (e.hp > 0 && s.vuln) { e.vuln += s.vuln; floater(e.x, enemyFloaterY(e, 150), `💔 Vuln ${e.vuln}`, '#ff8ac2', 25); }
+    if (e.hp > 0 && s.weak) { e.weak += s.weak; floater(e.x, enemyFloaterY(e, 176), `🌀 Weak ${e.weak}`, '#c9a7ff', 25); }
   }
   if (s.draw) drawCards(s.draw);
   (s.exhaust ? c.exhaust : c.discard).push(inst);
@@ -282,10 +285,10 @@ async function endTurn() {
       if (hasRelic('thornring') && st.hp > 0) damageEnemy(e, 3, { trueDamage: true });
     } else if (intent.k === 'block') {
       e.block += intent.amt;
-      floater(e.x, e.y - 140 * e.def.scale, `🛡 +${intent.amt}`, '#7ab8e8', 27); sfx.block();
+      floater(e.x, enemyFloaterY(e, 140), `🛡 +${intent.amt}`, '#7ab8e8', 27); sfx.block();
     } else if (intent.k === 'buff') {
       e.strength += intent.amt;
-      floater(e.x, e.y - 140 * e.def.scale, `💪 +${intent.amt} Str`, '#ffd97a', 27); sfx.relic();
+      floater(e.x, enemyFloaterY(e, 140), `💪 +${intent.amt} Str`, '#ffd97a', 27); sfx.relic();
     } else if (intent.k === 'debuff') {
       c.weak += intent.amt; c.vuln += 1;
       floater(215, 238, '🌀 Weakened!', '#c9a7ff', 28); sfx.burn();
@@ -411,19 +414,29 @@ function drawMap() {
   drawBackground(ctx, time, 'map');
   ctx.fillStyle = 'rgba(10,6,16,0.42)'; ctx.fillRect(0, 54, W, H - 54);
   drawHud(ctx, st);
-  text(ctx, '🗼 THE CLOCKTOWER', 640, 84, 30, '#ffe9bd', 'center', '800');
+  // Title sits clear above the board; the boss node (y 138) can never cover it.
+  text(ctx, '🗼 THE CLOCKTOWER', 640, 80, 28, '#ffe9bd', 'center', '800');
+  // Board panel: separates the node grid from the clock backdrop. Nodes live at
+  // x 334..946, the legend at x 1020+, so nothing overlaps anything else.
+  panel(ctx, 272, 100, 736, 580, 'rgba(13,8,20,0.62)', 'rgba(242,182,79,0.35)');
   const reach = new Set(reachableIds());
-  // Edges
+  // Floor numbers down the left margin of the board.
+  for (let f = 0; f < st.map.floors.length; f++) {
+    text(ctx, `F${f + 1}`, 302, 618 - f * 48, 13, 'rgba(243,223,186,0.55)', 'center', '700');
+  }
+  text(ctx, '👑', 302, 132, 17, '#ffd97a', 'center', '400');
+  // Edges: straight, quiet dashes for future paths; the climbed path and the
+  // currently reachable choices glow solid gold so the route reads at a glance.
   for (const node of Object.values(st.map.byId)) {
     const p = nodePos(st.map, node);
     for (const nextId of node.next) {
       const q = nodePos(st.map, st.map.byId[nextId]);
       const live = node.id === st.currentId && reach.has(nextId);
-      ctx.strokeStyle = live ? 'rgba(255,201,90,0.95)' : node.done ? 'rgba(255,170,90,0.4)' : 'rgba(200,180,220,0.32)';
-      ctx.lineWidth = live ? 4 : 2.5;
-      ctx.setLineDash(live ? [] : [6, 7]);
-      ctx.beginPath(); ctx.moveTo(p.x, p.y);
-      ctx.quadraticCurveTo((p.x + q.x) / 2, (p.y + q.y) / 2 - 8, q.x, q.y); ctx.stroke();
+      const walked = node.done && st.map.byId[nextId].done;
+      ctx.strokeStyle = live ? 'rgba(255,201,90,0.95)' : walked ? 'rgba(255,170,90,0.55)' : 'rgba(200,180,220,0.26)';
+      ctx.lineWidth = live ? 4 : walked ? 3 : 2;
+      ctx.setLineDash(live || walked ? [] : [5, 6]);
+      ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(q.x, q.y); ctx.stroke();
       ctx.setLineDash([]);
     }
   }
@@ -432,41 +445,62 @@ function drawMap() {
     const info = NODE_INFO[node.type];
     const isReach = reach.has(node.id);
     const isCurrent = node.id === st.currentId;
-    const r = node.type === 'boss' ? 36 : 25;
+    const isBoss = node.type === 'boss';
+    const r = isBoss ? 32 : 21;
+    if (isBoss) { // halo so the summit reads instantly
+      const halo = ctx.createRadialGradient(p.x, p.y, 8, p.x, p.y, 54);
+      halo.addColorStop(0, 'rgba(255,45,85,0.45)'); halo.addColorStop(1, 'rgba(255,45,85,0)');
+      ctx.fillStyle = halo; ctx.fillRect(p.x - 54, p.y - 54, 108, 108);
+    }
     if (isReach) {
-      ctx.beginPath(); ctx.arc(p.x, p.y, r + 9 + Math.sin(time * 4) * 3, 0, Math.PI * 2);
-      ctx.strokeStyle = 'rgba(255,217,122,0.9)'; ctx.lineWidth = 3.5; ctx.stroke();
+      ctx.beginPath(); ctx.arc(p.x, p.y, r + 6 + Math.sin(time * 4) * 2, 0, Math.PI * 2);
+      ctx.strokeStyle = 'rgba(255,217,122,0.95)'; ctx.lineWidth = 3.5; ctx.stroke();
     }
     ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
-    const g = ctx.createRadialGradient(p.x - 8, p.y - 10, 4, p.x, p.y, r + 4);
+    const g = ctx.createRadialGradient(p.x - 7, p.y - 9, 4, p.x, p.y, r + 4);
     g.addColorStop(0, node.done ? '#5a4a3a' : info.color);
     g.addColorStop(1, node.done ? '#2b2118' : '#241830');
     ctx.fillStyle = g; ctx.fill();
-    ctx.strokeStyle = isCurrent ? '#ffd97a' : isReach ? '#ffe9bd' : 'rgba(200,180,220,0.5)';
-    ctx.lineWidth = isCurrent || isReach ? 3.5 : 2; ctx.stroke();
-    text(ctx, node.done ? '✓' : info.icon, p.x, p.y + 1, node.type === 'boss' ? 30 : 21, '#fff', 'center', '400');
-    text(ctx, info.label, p.x, p.y + r + 13, 13.5, isReach ? '#ffe9bd' : COLORS.dim, 'center', '700');
-    if (isCurrent) text(ctx, '🏮 YOU', p.x, p.y - r - 15, 15, '#ffd97a', 'center', '800');
+    ctx.strokeStyle = isCurrent || isBoss ? '#ffd97a' : isReach ? '#ffe9bd' : 'rgba(200,180,220,0.5)';
+    ctx.lineWidth = isCurrent || isReach || isBoss ? 3.5 : 2; ctx.stroke();
+    // Icon + type label INSIDE the node: with 48px rows an external label would
+    // always collide with the row below; inside, every node is self-describing.
+    text(ctx, node.done ? '✓' : info.icon, p.x, p.y - (isBoss ? 8 : 6), isBoss ? 27 : 17, '#fff', 'center', '400');
+    // Dark pill behind the label so long words ("Treasure") stay readable even
+    // where they extend a few px past the circle's edge.
+    const pillW = isBoss ? 52 : 54;
+    rr(ctx, p.x - pillW / 2, p.y + (isBoss ? 8 : 4), pillW, isBoss ? 17 : 15, 7);
+    ctx.fillStyle = 'rgba(10,6,14,0.55)'; ctx.fill();
+    text(ctx, info.label, p.x, p.y + (isBoss ? 17 : 12), isBoss ? 13 : info.label.length > 6 ? 9.5 : 10.5,
+         isReach || isBoss ? '#ffe9bd' : '#f3dfba', 'center', '800');
+    if (isCurrent) { // YOU pill beside the node — never over a neighbour row or the floor labels
+      const px = p.x >= 470 ? p.x - 92 : p.x + 28;
+      panel(ctx, px, p.y - 14, 64, 28, 'rgba(46,30,10,0.94)', '#ffd97a');
+      text(ctx, '🏮 YOU', px + 32, p.y + 1, 14, '#ffd97a', 'center', '800');
+    }
     if (isReach) buttons.push({ x: p.x - r - 6, y: p.y - r - 6, w: (r + 6) * 2, h: (r + 6) * 2, action: () => enterNode(node), invisible: true });
   }
   text(ctx, st.currentId ? 'Choose a glowing node to climb — plan rests before elites, save gold for the shop.'
                           : 'Choose your first battle on floor 1. Every path leads to The Hollow Hour 👑',
-       640, 696, 17, COLORS.parchment, 'center', '700');
-  // Legend
-  panel(ctx, 1018, 150, 224, 252, 'rgba(16,10,22,0.82)');
-  text(ctx, 'LEGEND', 1130, 176, 16, COLORS.gold, 'center', '800');
+       640, 662, 16, COLORS.parchment, 'center', '700');
+  // Legend — fully right of the board (nodes end at x 946, board at x 1008).
+  panel(ctx, 1020, 150, 224, 252, 'rgba(16,10,22,0.88)');
+  text(ctx, 'LEGEND', 1132, 176, 16, COLORS.gold, 'center', '800');
   Object.values(NODE_INFO).forEach((info, i) => {
-    text(ctx, `${info.icon}  ${info.label}`, 1044, 208 + i * 30, 16.5, COLORS.parchment, 'left', '600');
+    text(ctx, `${info.icon}  ${info.label}`, 1046, 208 + i * 30, 16.5, COLORS.parchment, 'left', '600');
   });
 }
 
 function cardFanPositions(n) {
-  const spacing = n <= 5 ? 132 : Math.max(96, 640 / n);
+  // 144px spacing for a normal 5-card hand: cards are 142 wide, so neighbours
+  // no longer overlap at all and every card name stays fully readable, while
+  // the outer cards still clear the keeper plate (left) and END TURN (right).
+  const spacing = n <= 5 ? 144 : Math.max(100, 700 / n);
   const startX = 640 - ((n - 1) * spacing) / 2;
   return Array.from({ length: n }, (_, i) => ({
     x: startX + i * spacing - 71,
-    y: 508 + Math.abs(i - (n - 1) / 2) * 9,
-    angle: (i - (n - 1) / 2) * 0.045
+    y: 508 + Math.abs(i - (n - 1) / 2) * 7,
+    angle: (i - (n - 1) / 2) * 0.035
   }));
 }
 
@@ -483,8 +517,9 @@ function drawCombat() {
   if (c.weak > 0) pChips.push([`🌀 Weak ${c.weak}`, '#c9a7ff']);
   if (c.vuln > 0) pChips.push([`💔 Vuln ${c.vuln}`, '#ff8ac2']);
   pChips.forEach(([label, color], i) => {
-    panel(ctx, 162, 542 + i * 30, 150, 26, 'rgba(16,10,20,0.88)', color);
-    text(ctx, label, 237, 556 + i * 30, 14.5, color, 'center', '700');
+    // Narrower + left so the widened card fan (first card x ~281) never covers chip text.
+    panel(ctx, 154, 542 + i * 30, 122, 26, 'rgba(16,10,20,0.88)', color);
+    text(ctx, label, 215, 556 + i * 30, 14.5, color, 'center', '700');
   });
 
   for (const e of c.enemies) {
@@ -497,13 +532,15 @@ function drawCombat() {
       action: () => { if (c.selected >= 0) playCard(c.selected, c.enemies.indexOf(e)); } });
   }
 
+  // Banner hugs the top (y 62..104), clear of every intent plate (plates start
+  // at y >= 108 — see drawEnemyPlate) and of the relic bar on the left.
   if (c.bannerT > 0) {
-    ctx.font = "800 24px Georgia, serif";
-    const w = ctx.measureText(c.banner).width + 56;
-    panel(ctx, 640 - w / 2, 138, w, 48, 'rgba(30,12,20,0.92)', COLORS.gold);
-    text(ctx, c.banner, 640, 163, 24, '#ffe9bd', 'center', '800');
+    ctx.font = "800 21px Georgia, serif";
+    const w = ctx.measureText(c.banner).width + 48;
+    panel(ctx, 640 - w / 2, 62, w, 42, 'rgba(30,12,20,0.94)', COLORS.gold);
+    text(ctx, c.banner, 640, 84, 21, '#ffe9bd', 'center', '800');
   }
-  text(ctx, `Turn ${c.turn}`, 640, 118, 17, COLORS.dim, 'center', '700');
+  text(ctx, `Turn ${c.turn}`, 640, c.bannerT > 0 ? 122 : 84, 16, COLORS.dim, 'center', '700');
 
   // Energy orb + piles
   const orb = ctx.createRadialGradient(92, 596, 6, 100, 606, 52);
@@ -529,7 +566,11 @@ function drawCombat() {
       playable: cardStats(inst).cost <= c.energy && !c.busy,
       angle: c.selected === i || hover ? 0 : pos.angle
     });
-    text(ctx, String(i + 1), pos.x + 128, pos.y - lift + 16, 14, 'rgba(255,233,189,0.85)', 'center', '800');
+    // Hotkey badge bottom-right, in its own pill — top-right used to sit on the card name.
+    ctx.beginPath(); ctx.arc(pos.x + 126, pos.y - lift + 182, 11, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(16,10,20,0.85)'; ctx.fill();
+    ctx.strokeStyle = 'rgba(242,182,79,0.7)'; ctx.lineWidth = 1.5; ctx.stroke();
+    text(ctx, String(i + 1), pos.x + 126, pos.y - lift + 183, 13, '#ffe9bd', 'center', '800');
     buttons.push({ x: pos.x, y: pos.y - lift, w: 142, h: 198, invisible: true, cardIndex: i,
       action: () => clickCard(i) });
   }
@@ -730,7 +771,8 @@ function setupShot(kind, seed) {
       knight.intent = { k: 'big', amt: 16 };
       moth.hp = 19; moth.maxHp = 27; moth.burn = 2; moth.intent = { k: 'atk', amt: 9 };
       st.combat.banner = '⚔ Floor 4 — Rust Knight & Cinder Moth'; st.combat.bannerT = 99;
-      st.floaters.push({ x: knight.x + 30, y: knight.y - 150, str: '-14', color: '#ffd97a', size: 42, age: 0.18, life: 1.25 });
+      // Beside the knight's sword arm, clear of his HEAVY intent plate above.
+      st.floaters.push({ x: knight.x - 102, y: knight.y - 62, str: '-14', color: '#ffd97a', size: 42, age: 0.18, life: 1.25 });
       st.floaters.push({ x: 215, y: 262, str: '🛡 +9', color: '#7ab8e8', size: 27, age: 0.3, life: 1.25 });
       for (let i = 0; i < 22; i++) st.particles.push({
         x: knight.x + Math.sin(i * 2.7) * 80, y: knight.y - 40 + Math.cos(i * 1.9) * 70,
@@ -766,7 +808,8 @@ function setupShot(kind, seed) {
       st.combat.turn = 6;
       st.combat.banner = '☠ PHASE 2 — The Hollow Hour cracks open! +3 Strength!';
       st.combat.bannerT = 99;
-      st.floaters.push({ x: boss.x + 60, y: boss.y - 190, str: '-21', color: '#ffd97a', size: 44, age: 0.15, life: 1.25 });
+      // Left of the boss gear, clear of the HEAVY 28 intent plate above it.
+      st.floaters.push({ x: boss.x - 168, y: boss.y - 88, str: '-21', color: '#ffd97a', size: 44, age: 0.15, life: 1.25 });
       for (let i = 0; i < 26; i++) st.particles.push({
         x: boss.x + Math.sin(i * 2.3) * 130, y: boss.y - 60 + Math.cos(i * 1.7) * 100,
         vx: 0, vy: 0, r: 2.5 + (i % 3), color: i % 2 ? '#ff5a2d' : '#ffc857', age: 0.2, life: 1 });

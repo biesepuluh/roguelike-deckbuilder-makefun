@@ -33,9 +33,16 @@ export function drawButton(ctx, b, hover) {
   if (sub) text(ctx, sub, x + w / 2, y + h / 2 + 15, 13, disabled ? '#776c86' : COLORS.dim, 'center', '500');
 }
 export function bar(ctx, x, y, w, h, frac, color, label) {
-  rr(ctx, x, y, w, h, h / 2); ctx.fillStyle = 'rgba(0,0,0,0.65)'; ctx.fill();
+  rr(ctx, x, y, w, h, h / 2); ctx.fillStyle = 'rgba(0,0,0,0.72)'; ctx.fill();
   const fw = Math.max(0, (w - 4) * clamp(frac, 0, 1));
-  if (fw > 2) { rr(ctx, x + 2, y + 2, fw, h - 4, (h - 4) / 2); ctx.fillStyle = color; ctx.fill(); }
+  if (fw > 2) {
+    const g = ctx.createLinearGradient(x, y, x, y + h);
+    g.addColorStop(0, '#ffb35c'); g.addColorStop(0.45, color); g.addColorStop(1, color);
+    rr(ctx, x + 2, y + 2, fw, h - 4, (h - 4) / 2); ctx.fillStyle = g; ctx.fill();
+    // Gloss line so the fill level reads even at screenshot scale.
+    rr(ctx, x + 4, y + 3, Math.max(0, fw - 4), Math.max(2, (h - 4) / 3), 3);
+    ctx.fillStyle = 'rgba(255,255,255,0.35)'; ctx.fill();
+  }
   ctx.strokeStyle = 'rgba(243,223,186,0.7)'; ctx.lineWidth = 1.5;
   rr(ctx, x, y, w, h, h / 2); ctx.stroke();
   if (label) text(ctx, label, x + w / 2, y + h / 2 + 1, Math.max(12, h - 5), '#fff', 'center', '700');
@@ -74,8 +81,9 @@ export function drawBackground(ctx, t, mood = 'combat') {
   else { sky.addColorStop(0, '#17122e'); sky.addColorStop(0.55, '#2e1c3d'); sky.addColorStop(1, '#4d2a24'); }
   ctx.fillStyle = sky; ctx.fillRect(0, 0, W, H);
 
-  // Rose window — the great clock face of the tower.
-  const cx = 640, cy = mood === 'map' ? 300 : 215, R = mood === 'map' ? 250 : 185;
+  // Rose window — the great clock face of the tower. On the map it shrinks and
+  // dims so the node grid (drawn over a board panel) stays the loudest thing.
+  const cx = 640, cy = mood === 'map' ? 380 : 215, R = mood === 'map' ? 205 : 185;
   const glow = ctx.createRadialGradient(cx, cy, 10, cx, cy, R * 1.7);
   glow.addColorStop(0, mood === 'boss' ? 'rgba(255,90,45,0.5)' : 'rgba(255,190,90,0.42)');
   glow.addColorStop(1, 'rgba(255,140,50,0)');
@@ -421,20 +429,32 @@ export function drawEnemyPlate(ctx, e, x, y, targeted) {
   const danger = intent.k === 'big';
   ctx.font = "700 19px Georgia, serif";
   const w = Math.max(132, ctx.measureText(label).width + 34);
-  const bx = x - w / 2, by = y - Math.min(128 * s, 185) - 58;
+  // Clamp the plate below the banner strip (banner occupies y 62..104): for the
+  // boss/elites the unclamped plate would sit at y ~55, under the banner.
+  const bx = clamp(x - w / 2, 104, W - 104 - w);
+  const by = Math.max(108, y - Math.min(128 * s, 185) - 58);
   const plateY = y + Math.min(128 * s, 130); // capped so elites/boss plates stay above the hand
-  panel(ctx, bx, by, w, 40, danger ? 'rgba(90,14,20,0.94)' : 'rgba(24,14,26,0.92)',
-        danger ? '#ff5a4d' : 'rgba(242,182,79,0.7)');
-  text(ctx, label, x, by + 21, 19, danger ? '#ffd9d4' : '#ffe9bd', 'center', '700');
+  // Intent colour = danger at a glance: heavy red, attack orange, block blue,
+  // buff gold, debuff purple.
+  const intentStyle = {
+    big:    ['rgba(96,14,20,0.96)', '#ff5a4d', '#ffd9d4'],
+    atk:    ['rgba(84,38,12,0.95)', '#ff9a3d', '#ffe3c4'],
+    block:  ['rgba(16,38,64,0.95)', '#7ab8e8', '#d6ecff'],
+    buff:   ['rgba(74,54,10,0.95)', '#ffd97a', '#fff0c4'],
+    debuff: ['rgba(52,30,84,0.95)', '#c9a7ff', '#ecdefc']
+  }[intent.k] || ['rgba(24,14,26,0.92)', 'rgba(242,182,79,0.7)', '#ffe9bd'];
+  panel(ctx, bx, by, w, 40, intentStyle[0], intentStyle[1]);
+  text(ctx, label, bx + w / 2, by + 21, 19, intentStyle[2], 'center', '700');
   if (targeted) {
     ctx.strokeStyle = '#ffd97a'; ctx.lineWidth = 3; ctx.setLineDash([8, 6]);
     ctx.beginPath(); ctx.ellipse(x, y + 4, 104 * s, 128 * s, 0, 0, Math.PI * 2); ctx.stroke();
     ctx.setLineDash([]);
-    text(ctx, '▼ TARGET', x, by - 18, 16, '#ffd97a', 'center', '700');
+    panel(ctx, x - 52, by + 44, 104, 26, 'rgba(46,30,10,0.92)', '#ffd97a');
+    text(ctx, '▼ TARGET', x, by + 58, 15, '#ffd97a', 'center', '800');
   }
   text(ctx, e.def.name, x, plateY + 6, e.def.boss ? 21 : 17, e.def.boss ? '#ffb35c' : COLORS.parchment, 'center', '700');
   const bw = e.def.boss ? 300 : 190;
-  bar(ctx, x - bw / 2, plateY + 20, bw, 20, e.hp / e.maxHp,
+  bar(ctx, x - bw / 2, plateY + 19, bw, 22, e.hp / e.maxHp,
       e.hp / e.maxHp < 0.3 ? '#e5484d' : '#d94f30', `♥ ${Math.max(0, e.hp)} / ${e.maxHp}`);
   const chips = [];
   if (e.block > 0) chips.push([`🛡 ${e.block}`, '#7ab8e8']);
@@ -455,7 +475,11 @@ export function drawCard(ctx, inst, x, y, w, h, opts = {}) {
   const s = cardStats(inst);
   const { hover = false, selected = false, playable = true, dim = false, angle = 0 } = opts;
   ctx.save(); ctx.translate(x + w / 2, y + h / 2); ctx.rotate(angle); ctx.translate(-w / 2, -h / 2);
-  if (hover || selected) { ctx.shadowColor = selected ? '#ffd97a' : 'rgba(255,180,90,0.8)'; ctx.shadowBlur = 26; }
+  // Rarity glow is always on (rare gold, uncommon blue) so the best cards in
+  // hand pop in a screenshot; hover/selection glow stronger still.
+  if (hover || selected) { ctx.shadowColor = selected ? '#ffd97a' : 'rgba(255,180,90,0.85)'; ctx.shadowBlur = 28; }
+  else if (s.rarity === 'rare') { ctx.shadowColor = 'rgba(255,205,90,0.9)'; ctx.shadowBlur = 20; }
+  else if (s.rarity === 'uncommon') { ctx.shadowColor = 'rgba(122,184,232,0.65)'; ctx.shadowBlur = 13; }
   const g = ctx.createLinearGradient(0, 0, 0, h);
   g.addColorStop(0, s.hue); g.addColorStop(0.42, '#2e2036'); g.addColorStop(1, '#1c1426');
   rr(ctx, 0, 0, w, h, 14); ctx.fillStyle = g; ctx.fill(); ctx.shadowBlur = 0;
@@ -475,12 +499,23 @@ export function drawCard(ctx, inst, x, y, w, h, opts = {}) {
   gear(ctx, 26, 34 + artH - 8, 20, 9, 1.1, 'rgba(30,18,36,0.55)', 'rgba(255,233,189,0.45)');
   ctx.restore();
   text(ctx, s.icon, w / 2, 36 + artH / 2, h * 0.21, '#fff', 'center', '400');
-  // Name (may wrap to two lines on narrow cards)
-  ctx.font = `700 ${Math.max(14, w * 0.105)}px Georgia, serif`;
-  const nameLines = wrapText(ctx, s.name + (inst.up ? ' +' : ''), w - 52);
-  nameLines.slice(0, 2).forEach((line, i) =>
-    text(ctx, line, w / 2 + 8, 17 + i * (nameLines.length > 1 ? 15 : 0) - (nameLines.length > 1 ? 7 : 0),
-         Math.max(14, w * 0.105), '#fff3d6', 'center', '700'));
+  // Name: the cost orb owns the top-left corner, so the name is centred in the
+  // space RIGHT of the orb (x 40..w-6) and auto-shrinks to fit on one line —
+  // no more first letters hiding behind the orb ("Stoke the Fire", "Ashen Guard").
+  const fullName = s.name + (inst.up ? ' +' : '');
+  let nameSize = Math.max(14, w * 0.105);
+  ctx.font = `700 ${nameSize}px Georgia, serif`;
+  while (ctx.measureText(fullName).width > w - 48 && nameSize > 11.5) {
+    nameSize -= 0.5;
+    ctx.font = `700 ${nameSize}px Georgia, serif`;
+  }
+  if (ctx.measureText(fullName).width <= w - 48) {
+    text(ctx, fullName, w / 2 + 17, 17, nameSize, '#fff3d6', 'center', '700');
+  } else { // very narrow card: two short lines, still clear of the orb
+    const nameLines = wrapText(ctx, fullName, w - 48);
+    nameLines.slice(0, 2).forEach((line, i) =>
+      text(ctx, line, w / 2 + 17, 11 + i * 14, Math.max(12, nameSize), '#fff3d6', 'center', '700'));
+  }
   // Type + rarity ribbon
   const typeY = 42 + artH;
   rr(ctx, 14, typeY, w - 28, 21, 10); ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.fill();
@@ -491,13 +526,13 @@ export function drawCard(ctx, inst, x, y, w, h, opts = {}) {
   const lines = wrapText(ctx, cardText(inst), w - 26);
   lines.slice(0, 5).forEach((line, i) =>
     text(ctx, line, w / 2, typeY + 38 + i * (w * 0.115), Math.max(13, w * 0.09), '#f3e6c8', 'center', '600'));
-  // Energy cost orb
-  const orb = ctx.createRadialGradient(20, 16, 3, 24, 22, 24);
+  // Energy cost orb (kept inside x <= 37 so it never touches the card name)
+  const orb = ctx.createRadialGradient(17, 14, 3, 21, 20, 21);
   orb.addColorStop(0, '#fff3c4'); orb.addColorStop(0.55, '#f2a63d'); orb.addColorStop(1, '#a85a14');
-  ctx.beginPath(); ctx.arc(24, 22, 19, 0, Math.PI * 2);
+  ctx.beginPath(); ctx.arc(21, 20, 16, 0, Math.PI * 2);
   ctx.fillStyle = playable ? orb : '#5a4d63'; ctx.fill();
   ctx.strokeStyle = '#ffe9bd'; ctx.lineWidth = 2.5; ctx.stroke();
-  text(ctx, String(s.cost), 24, 23, 21, '#2b1608', 'center', '800');
+  text(ctx, String(s.cost), 21, 21, 19, '#2b1608', 'center', '800');
   if (dim || !playable) { rr(ctx, 0, 0, w, h, 14); ctx.fillStyle = 'rgba(10,6,16,0.45)'; ctx.fill(); }
   ctx.restore();
 }
@@ -532,7 +567,15 @@ export function drawFloaters(ctx, floaters) {
   for (const f of floaters) {
     const p = f.age / f.life;
     ctx.globalAlpha = p < 0.15 ? p / 0.15 : 1 - Math.max(0, (p - 0.6) / 0.4);
-    text(ctx, f.str, f.x, f.y - p * 74, f.size || 30, f.color, 'center', '800');
+    // Thick dark outline first: damage numbers stay readable over any backdrop
+    // (and read as foreground, never confused with the intent plate behind).
+    const size = f.size || 30, fy = f.y - p * 74;
+    ctx.font = `800 ${size}px Georgia, 'Times New Roman', serif`;
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.lineJoin = 'round'; ctx.lineWidth = Math.max(5, size / 5);
+    ctx.strokeStyle = 'rgba(12,6,10,0.88)';
+    ctx.strokeText(f.str, f.x, fy);
+    text(ctx, f.str, f.x, fy, size, f.color, 'center', '800');
   }
   ctx.globalAlpha = 1;
 }
