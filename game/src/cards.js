@@ -1,0 +1,77 @@
+// Card and relic definitions. Effects are data, executed by the combat engine in main.js:
+// dmg / block / burn / draw / energy / heal / vuln / weak / strength / hits / aoe / exhaust.
+// `up` is the numeric bonus applied to dmg/block/burn/heal when the card is upgraded (+).
+export const CARDS = {
+  strike:      { name: 'Ember Strike',   cost: 1, type: 'Attack', rarity: 'starter', target: 'enemy', icon: '⚔', hue: '#c94f30', dmg: 6, up: 3 },
+  guard:       { name: 'Ashen Guard',    cost: 1, type: 'Skill',  rarity: 'starter', target: 'self',  icon: '🛡', hue: '#4d6f8f', block: 5, up: 3 },
+  kindle:      { name: 'Kindle',         cost: 0, type: 'Spell',  rarity: 'starter', target: 'enemy', icon: '✦', hue: '#d98a2b', burn: 3, up: 2 },
+  heavy:       { name: 'Bell Hammer',    cost: 2, type: 'Attack', rarity: 'common',  target: 'enemy', icon: '🔔', hue: '#b5522f', dmg: 14, up: 5 },
+  cinder:      { name: 'Cinder Rain',    cost: 2, type: 'Spell',  rarity: 'common',  target: 'all',   icon: '☄', hue: '#c45a24', dmg: 5, burn: 2, aoe: true, up: 2 },
+  flare:       { name: 'Lantern Flare',  cost: 1, type: 'Attack', rarity: 'common',  target: 'enemy', icon: '🏮', hue: '#d9772f', dmg: 4, draw: 2, up: 3 },
+  ironbell:    { name: 'Iron Bell',      cost: 2, type: 'Skill',  rarity: 'common',  target: 'self',  icon: '⛨', hue: '#54677d', block: 14, up: 5 },
+  wax:         { name: 'Wax Shield',     cost: 0, type: 'Skill',  rarity: 'common',  target: 'self',  icon: '🕯', hue: '#8f7a4d', block: 4, exhaust: true, up: 3 },
+  oil:         { name: 'Oil Flask',      cost: 1, type: 'Spell',  rarity: 'common',  target: 'enemy', icon: '🧪', hue: '#5f8f4d', vuln: 2, weak: 1, up: 1 },
+  stoke:       { name: 'Stoke the Fire', cost: 0, type: 'Skill',  rarity: 'common',  target: 'self',  icon: '♨', hue: '#c97b2d', energy: 1, exhaust: true, up: 0 },
+  chain:       { name: 'Spark Chain',    cost: 1, type: 'Attack', rarity: 'common',  target: 'all',   icon: '⚡', hue: '#b58a2d', dmg: 4, aoe: true, up: 2 },
+  twin:        { name: 'Twin Candles',   cost: 1, type: 'Attack', rarity: 'uncommon', target: 'enemy', icon: '🕯', hue: '#c96a3a', dmg: 4, hits: 2, up: 2 },
+  secondwind:  { name: 'Second Wind',    cost: 1, type: 'Skill',  rarity: 'uncommon', target: 'self',  icon: '🌬', hue: '#4d8f7a', draw: 3, exhaust: true, up: 0 },
+  thorn:       { name: 'Thorn Candle',   cost: 1, type: 'Attack', rarity: 'uncommon', target: 'enemy', icon: '🌹', hue: '#8f4d6a', dmg: 7, block: 5, up: 3 },
+  phoenix:     { name: 'Phoenix Sigil',  cost: 2, type: 'Spell',  rarity: 'uncommon', target: 'self',  icon: '🔥', hue: '#c94f2d', block: 10, heal: 6, exhaust: true, up: 4 },
+  rage:        { name: 'Kindled Rage',   cost: 1, type: 'Power',  rarity: 'uncommon', target: 'self',  icon: '💢', hue: '#a83a3a', strength: 2, exhaust: true, up: 1 },
+  executioner: { name: "Pyre Verdict",   cost: 2, type: 'Attack', rarity: 'uncommon', target: 'enemy', icon: '☠', hue: '#7a3a5f', dmg: 10, burnBonus: 2, up: 4 },
+  mirror:      { name: 'Mirror Shard',   cost: 1, type: 'Skill',  rarity: 'uncommon', target: 'self',  icon: '🪞', hue: '#5f7a9f', block: 7, draw: 1, up: 3 },
+  inferno:     { name: 'Inferno',        cost: 3, type: 'Spell',  rarity: 'rare',    target: 'enemy', icon: '🌋', hue: '#b52f1f', dmg: 18, burn: 5, up: 6 },
+  supernova:   { name: 'Supernova',      cost: 3, type: 'Spell',  rarity: 'rare',    target: 'all',   icon: '✸', hue: '#d94f2d', dmg: 12, burn: 4, aoe: true, exhaust: true, up: 4 },
+  timestop:    { name: 'Stolen Hour',    cost: 2, type: 'Spell',  rarity: 'rare',    target: 'self',  icon: '⏳', hue: '#6a5fbf', draw: 3, energy: 2, exhaust: true, up: 0 },
+  aegis:       { name: 'Aegis of Dawn',  cost: 2, type: 'Power',  rarity: 'rare',    target: 'self',  icon: '🌅', hue: '#bf8a2d', block: 12, strength: 1, heal: 4, exhaust: true, up: 5 }
+};
+
+export const STARTER_DECK = ['strike', 'strike', 'strike', 'strike', 'guard', 'guard', 'guard', 'guard', 'kindle', 'flare'];
+export const REWARD_POOL = Object.keys(CARDS).filter(id => CARDS[id].rarity !== 'starter');
+export const rarityWeight = (id) => ({ common: 10, uncommon: 5, rare: 2 }[CARDS[id].rarity] || 1);
+
+// Effective numbers for a card instance {id, up}.
+export function cardStats(inst) {
+  const d = CARDS[inst.id]; const b = inst.up ? d.up : 0;
+  return {
+    ...d,
+    dmg: d.dmg ? d.dmg + b : 0,
+    block: d.block ? d.block + b : 0,
+    burn: d.burn ? d.burn + b : 0,
+    heal: d.heal ? d.heal + b : 0,
+    strength: d.strength ? d.strength + (inst.up ? 1 : 0) : 0,
+    vuln: d.vuln ? d.vuln + (inst.up ? 1 : 0) : 0
+  };
+}
+
+export function cardText(inst) {
+  const s = cardStats(inst); const parts = [];
+  if (s.dmg) parts.push(`Deal ${s.dmg} damage${s.hits ? ` ${s.hits} times` : ''}${s.aoe ? ' to ALL enemies' : ''}.`);
+  if (s.burnBonus) parts.push(`+${s.burnBonus} per Burn on target.`);
+  if (s.burn) parts.push(`Apply ${s.burn} Burn${s.aoe ? ' to all' : ''}.`);
+  if (s.block) parts.push(`Gain ${s.block} Block.`);
+  if (s.heal) parts.push(`Heal ${s.heal} HP.`);
+  if (s.strength) parts.push(`Gain ${s.strength} Strength.`);
+  if (s.vuln) parts.push(`Apply ${s.vuln} Vulnerable.`);
+  if (s.weak) parts.push(`Apply ${s.weak} Weak.`);
+  if (s.draw) parts.push(`Draw ${s.draw} card${s.draw > 1 ? 's' : ''}.`);
+  if (s.energy) parts.push(`Gain ${s.energy} Energy.`);
+  if (s.exhaust) parts.push('Exhaust.');
+  return parts.join(' ');
+}
+
+export const RELICS = {
+  brasskey:   { name: 'Brass Key',      icon: '🗝', text: '+1 Energy on turn 1 of each fight.' },
+  oilheart:   { name: 'Oil Heart',      icon: '🫀', text: 'Burn deals +1 damage each turn.' },
+  wildfire:   { name: 'Wildfire Wick',  icon: '🧨', text: 'When an enemy burns, Burn spreads 1 to others.' },
+  warmcloak:  { name: 'Warm Cloak',     icon: '🧥', text: 'Heal 6 HP after every victory.' },
+  ironlantern:{ name: 'Iron Lantern',   icon: '🏮', text: 'Start each fight with 8 Block.' },
+  mothwing:   { name: 'Moth Wing',      icon: '🦋', text: 'Draw +1 card on turn 1.' },
+  coinpurse:  { name: 'Coin Purse',     icon: '👛', text: 'Enemies drop +40% gold.' },
+  whetstone:  { name: 'Whetstone',      icon: '🪨', text: 'Start each fight with 1 Strength.' },
+  thornring:  { name: 'Thorn Ring',     icon: '💍', text: 'Attackers take 3 damage back.' },
+  hourglass:  { name: 'Cracked Hourglass', icon: '⏳', text: '+12 Max HP. Heal 12 now.' },
+  haggle:     { name: "Haggler's Token", icon: '🪙', text: 'Shop prices are 25% cheaper.' },
+  phoenixegg: { name: 'Phoenix Egg',    icon: '🥚', text: 'Once per run, survive death at 15 HP.' }
+};
+export const RELIC_POOL = Object.keys(RELICS);
