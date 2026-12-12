@@ -1,0 +1,26 @@
+/* Emberfall Deck — full-viewport stage, canvas letterboxed to 16:9. */
+* { box-sizing: border-box; }
+html, body {
+  margin: 0; padding: 0; height: 100%;
+  background: radial-gradient(120% 120% at 50% 30%, #2e1c3d 0%, #171019 62%, #0b0710 100%);
+  overflow: hidden;
+  font-family: Georgia, 'Times New Roman', serif;
+}
+#stage {
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+#game {
+  width: min(100vw, calc(100vh * 16 / 9));
+  height: min(100vh, calc(100vw * 9 / 16));
+  display: block;
+  border-radius: 10px;
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.75), 0 0 0 2px rgba(242, 182, 79, 0.35),
+              0 0 90px rgba(255, 122, 51, 0.18);
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: manipulation;
+}
