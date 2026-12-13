@@ -4,10 +4,11 @@
 // deck, collect rule-bending relics, and snuff out The Hollow Hour at the summit.
 import { W, H, COLORS, makeRng, clamp } from './config.js';
 import { CARDS, STARTER_DECK, REWARD_POOL, RELICS, RELIC_POOL, POTIONS, POTION_POOL,
+         FAMILIAR, BLESSINGS, BLESSING_POOL, CURSE_POOL, MUTATORS, MUTATOR_POOL,
          cardStats, rarityWeight } from './cards.js';
 import { ENEMIES, ELITE_AFFIXES } from './enemies.js';
 import { generateMap, nodePos, NODE_INFO } from './map.js';
-import { drawBackground, drawKeeper, drawEnemy, drawEnemyPlate, drawCard, drawHud,
+import { drawBackground, drawKeeper, drawFamiliar, drawEnemy, drawEnemyPlate, drawCard, drawHud,
          drawButton, drawFloaters, drawParticles, drawEffects,
          panel, bar, text, rr } from './render.js';
 import { unlockAudio, toggleMute, isMuted, sfx } from './audio.js';
@@ -39,6 +40,21 @@ function burst(x, y, color, n = 16, speed = 190) {
   }
 }
 const hasRelic = (id) => st.relics.includes(id);
+// v5 run systems: Ember Moth familiar, shrine Blessings, run Mutator.
+const hasBlessing = (id) => (st.blessings || []).includes(id);
+const hasMutator = (id) => st.mutator === id;
+function familiarStats() {
+  const lv = FAMILIAR.levels[st.familiarLevel || 1];
+  return { dmg: lv.dmg + (hasRelic('mothlantern') ? 2 : 0) + (hasMutator('mothswarm') ? 3 : 0),
+           burn: lv.burn, level: st.familiarLevel || 1 };
+}
+// Effective Energy cost: First Light blessing makes the first card each turn free.
+function effectiveCost(inst) {
+  const s = cardStats(inst);
+  if (s.unplayable) return 99;
+  if (hasBlessing('firstfree') && st.combat && (st.combat.playedThisTurn || 0) === 0) return 0;
+  return s.cost;
+}
 
 // ---------------------------------------------------------------- run setup
 function newRun(seed, ascension = 0) {
@@ -50,11 +66,14 @@ function newRun(seed, ascension = 0) {
     // v4: potion belt (3 slots, 4 with Alchemist Satchel) starts stocked.
     potions: ['ember', 'iron'], maxPotions: 3,
     relics: [], map: generateMap(rng), currentId: null, pendingId: null,
-    combat: null, reward: null, shop: null, restCard: null, event: null, treasure: null,
+    // v5: Ember Moth familiar (Lv1), no Blessings yet, Mutator chosen pre-climb.
+    familiarLevel: 1, blessings: [], mutator: null,
+    mutatorChoices: rng.sample(MUTATOR_POOL, 3),
+    combat: null, reward: null, shop: null, restCard: null, event: null, treasure: null, shrine: null,
     message: '', messageT: 0, floaters: [], particles: [], effects: [], shake: 0, keeperFlash: 0,
     eggUsed: false, combatSeq: 0,
     stats: { kills: 0, cardsPlayed: 0, damageDealt: 0, floorsCleared: 0, turns: 0, goldEarned: 0, bestCombo: 0,
-             potionsUsed: 0, novas: 0, fusions: 0 }
+             potionsUsed: 0, novas: 0, fusions: 0, mothStrikes: 0, blessingsTaken: 0 }
   };
   window.__emberfall = st;
   return st;
@@ -75,6 +94,30 @@ function gainPotion(id = null) {
   st.potions.push(pid);
   return pid;
 }
+// v5 RUN MUTATOR: chosen once before the climb, bends the whole run.
+function chooseMutator(id) {
+  st.mutator = id;
+  if (id === 'thincurse') st.hp = Math.max(1, st.hp - 10);
+  st.screen = 'map';
+  sfx.shrine();
+  toast(`◆ Mutator: ${MUTATORS[id].icon} ${MUTATORS[id].name} — ${MUTATORS[id].short}`);
+}
+// v5 EMBER MOTH: strikes one enemy (front-most by default) for dmg + Burn.
+// Fires automatically at end of your turn, and instantly via Mothfire.
+function familiarStrike(target = null) {
+  const c = st.combat;
+  if (!c) return;
+  const e = target && target.hp > 0 ? target : c.enemies.find(en => en.hp > 0);
+  if (!e) return;
+  const f = familiarStats();
+  st.stats.mothStrikes++;
+  st.effects.push({ kind: 'fireball', x: 345, y: 285, tx: e.x, ty: e.y - 30,
+    color: '#ffb35c', age: 0, life: 0.4 });
+  floater(345, 238, `🦋 Moth strikes!`, '#ffb35c', 27);
+  sfx.moth();
+  damageEnemy(e, f.dmg);
+  if (e.hp > 0) { e.burn += f.burn; floater(e.x, enemyFloaterY(e, 150), `🔥 Burn ${e.burn}`, '#ff9a3d', 24); }
+}
 // v4 LANTERN SURGE: charges as you play cards / take hits / burst combos.
 // At 100, press F (or click the meter) for DAWN NOVA — the keeper's ultimate.
 function gainSurge(amount) {
@@ -83,7 +126,7 @@ function gainSurge(amount) {
   const before = c.surge || 0;
   c.surge = Math.min(100, before + amount * (hasRelic('surgelantern') ? 1.5 : 1));
   if (before < 100 && c.surge >= 100) {
-    floater(640, 408, '☀ DAWN NOVA READY — press F!', '#ffd97a', 34);
+    floater(640, 380, '☀ DAWN NOVA READY — press F!', '#ffd97a', 34);
     sfx.relic();
   }
 }
@@ -128,6 +171,7 @@ function randomRelic() {
   return pool.length ? st.rng.pick(pool) : null;
 }
 function heal(amount, x = 215, y = 300) {
+  if (hasMutator('frostbite')) amount = Math.max(1, Math.floor(amount * 0.7));
   const real = Math.min(amount, st.maxHp - st.hp);
   st.hp += real;
   if (real > 0) { floater(x, y, `+${real} HP`, '#7be8a8', 28); sfx.heal(); }
@@ -138,7 +182,8 @@ function heal(amount, x = 215, y = 300) {
 function makeEnemy(id, floor) {
   const def = ENEMIES[id];
   // v3 Ascension: +9% enemy HP and +1 attack per 2 levels, +12% gold per level.
-  const hpMul = (def.boss ? 1 : 1 + floor * 0.035) * (1 + (st.ascension || 0) * 0.09);
+  const hpMul = (def.boss ? 1 : 1 + floor * 0.035) * (1 + (st.ascension || 0) * 0.09)
+    * (hasMutator('mothswarm') ? 1.15 : 1);
   const maxHp = Math.round(st.rng.int(def.hp[0], def.hp[1]) * hpMul);
   const atkBonus = Math.floor(floor / 4) + Math.floor((st.ascension || 0) / 2);
   const bake = (pat) => pat.map(p => ({ ...p, amt: p.amt + ((p.k === 'atk' || p.k === 'big') ? atkBonus : 0) }));
@@ -181,12 +226,13 @@ function startCombat(node) {
   }
   if (enemies.length === 3) enemies.forEach(e => e.def = { ...e.def, scale: e.def.scale * 0.86 });
   enemyPositions(enemies);
-  st.block = hasRelic('ironlantern') ? 8 : 0;
+  if (hasMutator('frostbite')) enemies.forEach(e => e.weak += 2);
+  st.block = (hasRelic('ironlantern') ? 8 : 0) + (hasBlessing('thickcloak') ? 6 : 0);
   st.combat = {
     id: ++st.combatSeq, nodeType: node.type, enemies,
     drawPile: st.rng.shuffle(st.deck.map(c => ({ ...c }))),
     hand: [], discard: [], exhaust: [],
-    energy: 3, maxEnergy: 3, turn: 1, selected: -1, busy: false, combo: 0, surge: 20,
+    energy: 3, maxEnergy: 3, turn: 1, selected: -1, busy: false, combo: 0, surge: 20, playedThisTurn: 0,
     strength: hasRelic('whetstone') ? 1 : 0, weak: 0, vuln: 0,
     banner: node.type === 'boss' ? '👑 THE HOLLOW HOUR — snuff out the final bell!'
       : node.type === 'elite' ? `💀 ELITE ${enemies[0].affix?.label || ''} — ${enemies[0].def.name.replace('ELITE · ', '')} guards a relic!`
@@ -194,7 +240,8 @@ function startCombat(node) {
     bannerT: 2.6
   };
   if (hasRelic('brasskey')) st.combat.energy += 1;
-  drawCards(5 + (hasRelic('mothwing') ? 1 : 0));
+  if (hasBlessing('dawnenergy')) st.combat.energy += 1;
+  drawCards(5 + (hasRelic('mothwing') ? 1 : 0) + (hasMutator('thincurse') ? 1 : 0));
   st.screen = 'combat';
 }
 
@@ -212,6 +259,8 @@ function drawCards(n) {
 function damageEnemy(e, raw, opts = {}) {
   if (e.hp <= 0) return 0;
   let amount = raw;
+  // v5 Glass Tower mutator: +50% damage dealt (not Burn/Poison ticks).
+  if (hasMutator('glass') && !opts.burn && !opts.poison) amount = Math.floor(amount * 1.5);
   if (e.vuln > 0 && !opts.trueDamage) amount = Math.floor(amount * 1.5);
   const blocked = Math.min(e.block, amount);
   e.block -= blocked;
@@ -249,6 +298,7 @@ function damageEnemy(e, raw, opts = {}) {
 function damagePlayer(raw) {
   const c = st.combat;
   let amount = raw;
+  if (hasMutator('glass')) amount = Math.floor(amount * 1.5); // Glass Tower: taken too
   if (c && c.vuln > 0) amount = Math.floor(amount * 1.5);
   const blocked = Math.min(st.block, amount);
   st.block -= blocked;
@@ -271,13 +321,16 @@ function playCard(handIdx, targetIdx = -1) {
   const inst = c.hand[handIdx];
   if (!inst) return;
   const s = cardStats(inst);
-  if (s.cost > c.energy) { toast(`Not enough Energy — ${s.name} costs ${s.cost}.`); return; }
+  if (s.unplayable) { toast(`☠ ${s.name} is a Curse — unplayable! It bites at end of turn.`); sfx.curse(); return; }
+  const cost = effectiveCost(inst);
+  if (cost > c.energy) { toast(`Not enough Energy — ${s.name} costs ${cost}.`); return; }
   const alive = c.enemies.filter(e => e.hp > 0);
   if (s.target === 'enemy' && !alive.length) return;
   const target = s.target === 'enemy'
     ? (targetIdx >= 0 && c.enemies[targetIdx]?.hp > 0 ? c.enemies[targetIdx] : alive[0]) : null;
 
-  c.energy -= s.cost;
+  c.energy -= cost;
+  c.playedThisTurn = (c.playedThisTurn || 0) + 1;
   c.hand.splice(handIdx, 1);
   c.selected = -1;
   st.stats.cardsPlayed++;
@@ -305,6 +358,13 @@ function playCard(handIdx, targetIdx = -1) {
   if (s.heal) heal(s.heal);
   if (s.strength) { c.strength += s.strength; floater(215, 262, `💪 +${s.strength} Str`, '#ffd97a', 27); }
   if (s.energy) { c.energy += s.energy; floater(110, 540, `+${s.energy} Energy`, '#ffc857', 26); }
+  if (s.blessingEnergy && st.blessings.length) {
+    c.energy += 1; floater(110, 540, '✦ +1 Energy (Blessing)', '#c9a7ff', 25); sfx.shrine();
+  }
+  if (s.loseGold) {
+    const lost = Math.min(s.loseGold, st.gold); st.gold -= lost;
+    floater(215, 262, `⏳ −${lost} gold (curse)`, '#ff8a7a', 26); sfx.curse();
+  }
 
   const targets = s.aoe ? alive : target ? [target] : [];
   for (const e of targets) {
@@ -317,7 +377,7 @@ function playCard(handIdx, targetIdx = -1) {
         damageEnemy(e, Math.max(0, raw));
       }
     }
-    if (e.hp > 0 && s.burn) { e.burn += s.burn; floater(e.x, enemyFloaterY(e, 150), `🔥 Burn ${e.burn}`, '#ff9a3d', 25); sfx.burn(); }
+    if (e.hp > 0 && s.burn) { e.burn += s.burn + (hasBlessing('emberheart') ? 1 : 0); floater(e.x, enemyFloaterY(e, 150), `🔥 Burn ${e.burn}`, '#ff9a3d', 25); sfx.burn(); }
     if (e.hp > 0 && s.poison) {
       e.poison = (e.poison || 0) + s.poison + (hasRelic('venomvial') ? 2 : 0);
       floater(e.x, enemyFloaterY(e, 150), `☣ Poison ${e.poison}`, '#7be86a', 26); sfx.poison();
@@ -332,6 +392,8 @@ function playCard(handIdx, targetIdx = -1) {
     if (e.hp > 0 && s.weak) { e.weak += s.weak; floater(e.x, enemyFloaterY(e, 176), `🌀 Weak ${e.weak}`, '#c9a7ff', 25); }
   }
   if (s.draw) drawCards(s.draw);
+  // v5 Mothfire: the Ember Moth strikes the same target immediately.
+  if (s.mothStrike && target && target.hp > 0) familiarStrike(target);
   (s.exhaust ? c.exhaust : c.discard).push(inst);
   // COMBO BURST on every 3rd card: AoE damage that scales with the chain.
   if (c.combo % 3 === 0 && c.enemies.some(e => e.hp > 0)) {
@@ -343,6 +405,7 @@ function playCard(handIdx, targetIdx = -1) {
     sfx.combo(c.combo);
     for (const e of c.enemies.filter(e => e.hp > 0)) damageEnemy(e, burstDmg, { trueDamage: true });
     if (hasRelic('combobell')) heal(2);
+    if (hasBlessing('comboheal')) heal(3);
   }
   checkCombatEnd();
 }
@@ -355,7 +418,9 @@ function checkCombatEnd() {
     if (c.nodeType === 'boss') { st.screen = 'victory'; sfx.win(); return true; }
     const goldBase = c.enemies.reduce((sum, e) =>
       sum + st.rng.int(e.def.gold[0], e.def.gold[1]) * (e.affix?.id === 'gilded' ? 2 : 1), 0);
-    const gold = Math.round(goldBase * (hasRelic('coinpurse') ? 1.4 : 1) * (1 + (st.ascension || 0) * 0.12));
+    const gold = Math.round(goldBase * (hasRelic('coinpurse') ? 1.4 : 1)
+      * (hasBlessing('greedybell') ? 1.25 : 1) * (hasMutator('richvein') ? 1.6 : 1)
+      * (1 + (st.ascension || 0) * 0.12));
     st.gold += gold; st.stats.goldEarned += gold;
     if (hasRelic('warmcloak')) heal(6);
     st.reward = {
@@ -363,7 +428,12 @@ function checkCombatEnd() {
       cards: st.rng.sample(REWARD_POOL, 3, rarityWeight).map(id => ({ id, up: st.rng.chance(0.12) })),
       relic: c.nodeType === 'elite' ? gainRelic(randomRelic()) : null,
       // v4: elites always drop a potion; normal fights drop one 35% of the time.
-      potion: (c.nodeType === 'elite' || st.rng.chance(0.35)) ? gainPotion() : null,
+      // v5 Rich Vein mutator: elites drop a second potion into the belt.
+      potion: (() => {
+        const p = (c.nodeType === 'elite' || st.rng.chance(0.35)) ? gainPotion() : null;
+        if (c.nodeType === 'elite' && hasMutator('richvein')) gainPotion();
+        return p;
+      })(),
       elite: c.nodeType === 'elite'
     };
     st.screen = 'reward';
@@ -378,8 +448,25 @@ async function endTurn() {
   if (!c || c.busy || st.screen !== 'combat') return;
   c.busy = true; c.selected = -1;
   sfx.endTurn();
+  // v5 CURSE bite: Cracked Hour in hand at end of turn costs 2 HP each
+  // (ignores Block — the price of your Blessing, paid every shuffle).
+  const curses = c.hand.filter(inst => inst.id === 'crackedhour').length;
+  if (curses) {
+    st.hp -= 2 * curses; st.keeperFlash = 0.25;
+    floater(215, 238, `☠ Cracked Hour −${2 * curses} HP`, '#ff8a7a', 28); sfx.curse();
+    if (st.hp <= 0 && hasRelic('phoenixegg') && !st.eggUsed) {
+      st.eggUsed = true; st.hp = 15; toast('🥚 The Phoenix Egg cracks — you rise at 15 HP!');
+    }
+    if (checkCombatEnd()) return;
+  }
   c.discard.push(...c.hand); c.hand = [];
   await sleep(380);
+  // v5 EMBER MOTH acts at end of your turn, before the enemies move.
+  if (c.enemies.some(e => e.hp > 0)) {
+    familiarStrike();
+    await sleep(460);
+    if (checkCombatEnd()) return;
+  }
   const seq = c.id;
   for (const e of c.enemies) {
     if (st.combat?.id !== seq || st.screen !== 'combat') return;
@@ -448,13 +535,13 @@ async function endTurn() {
   for (const e of c.enemies) { e.vuln = Math.max(0, e.vuln - 1); e.weak = Math.max(0, e.weak - 1); }
   c.weak = Math.max(0, c.weak - 1); c.vuln = Math.max(0, c.vuln - 1);
   st.block = hasRelic('dawnmantle') ? Math.floor(st.block / 2) : 0;
-  c.combo = 0;
+  c.combo = 0; c.playedThisTurn = 0;
   c.turn++; st.stats.turns++;
   gainSurge(5);
   c.energy = Math.max(0, c.maxEnergy - (c.energyPenalty || 0));
   if (c.energyPenalty) toast('⏳ Midnight Toll stole 1 Energy this turn!');
   c.energyPenalty = 0;
-  drawCards(5);
+  drawCards(5 + (hasMutator('thincurse') ? 1 : 0));
   c.busy = false;
 }
 
@@ -467,7 +554,7 @@ function completeNode() {
   const node = st.map.byId[st.pendingId];
   if (node && !node.done) { node.done = true; st.stats.floorsCleared++; }
   st.currentId = st.pendingId;
-  st.pendingId = null; st.combat = null; st.reward = null; st.shop = null;
+  st.pendingId = null; st.combat = null; st.reward = null; st.shop = null; st.shrine = null;
   st.screen = 'map';
 }
 const EVENTS = [
@@ -484,7 +571,7 @@ const EVENTS = [
     runB: () => { if (st.gold >= 50) { st.gold -= 50; const id = st.rng.pick(REWARD_POOL.filter(i => CARDS[i].rarity === 'rare')); st.deck.push({ id, up: false }); toast(`Added ${CARDS[id].name} to your deck!`); } else toast('Not enough gold.'); } }
 ];
 function upgradeRandom() {
-  const pool = st.deck.filter(c => !c.up);
+  const pool = st.deck.filter(c => !c.up && CARDS[c.id].rarity !== 'curse');
   if (!pool.length) { heal(10); return null; }
   const card = st.rng.pick(pool); card.up = true;
   toast(`⬆ Upgraded ${CARDS[card.id].name} + !`); sfx.relic();
@@ -513,13 +600,35 @@ function fuseCards() {
   return true;
 }
 
+// v5: upgrade the Ember Moth familiar (shop / rest) for gold, Lv1→2→3.
+function upgradeFamiliar(price) {
+  if (st.familiarLevel >= 3) { toast('🦋 Ember Moth is already Lv3 — maximum flame!'); return false; }
+  if (st.gold < price) { toast('Not enough gold to feed the moth.'); return false; }
+  st.gold -= price; st.familiarLevel++;
+  const f = familiarStats();
+  toast(`🦋 Ember Moth Lv${f.level}! Now strikes for ${f.dmg} dmg + ${f.burn} Burn each turn.`);
+  burst(640, 320, '#ffb35c', 30, 240); sfx.moth(); sfx.relic();
+  return true;
+}
+// v5 SHRINE: accept 1 of 3 Blessings; a Curse card enters your deck as payment.
+function takeBlessing(id) {
+  const curseId = st.shrine?.curse || 'crackedhour';
+  st.blessings.push(id);
+  st.deck.push({ id: curseId, up: false });
+  st.stats.blessingsTaken++;
+  if (hasRelic('shrinebell')) heal(8);
+  toast(`✦ Blessing: ${BLESSINGS[id].name}! ☠ ${CARDS[curseId].name} curse added to your deck.`);
+  burst(640, 300, '#c9a7ff', 36, 260); sfx.shrine(); sfx.curse();
+  completeNode();
+}
+
 function enterNode(node) {
   st.pendingId = node.id;
   st.floor = node.floor;
   sfx.select();
   if (node.type === 'battle' || node.type === 'elite' || node.type === 'boss') startCombat(node);
   else if (node.type === 'rest') {
-    const pool = st.deck.filter(c => !c.up);
+    const pool = st.deck.filter(c => !c.up && CARDS[c.id].rarity !== 'curse');
     st.restCard = pool.length ? st.rng.pick(pool) : null;
     st.screen = 'rest';
   } else if (node.type === 'shop') {
@@ -535,9 +644,18 @@ function enterNode(node) {
       healPrice: Math.round(42 * discount), removePrice: Math.round(60 * discount),
       // v4: one potion on the shelf + the Fusion Forge service.
       potion: { id: st.rng.pick(POTION_POOL), sold: false, price: Math.round(48 * discount) },
-      fusionPrice: Math.round(75 * discount)
+      fusionPrice: Math.round(75 * discount),
+      // v5: Ember Moth familiar upgrade service.
+      mothPrice: Math.round((FAMILIAR.levels[st.familiarLevel]?.upgradeCost || 0) * discount)
     };
     st.screen = 'shop';
+  } else if (node.type === 'shrine') {
+    const pool = BLESSING_POOL.filter(id => !hasBlessing(id));
+    st.shrine = {
+      choices: st.rng.sample(pool, Math.min(3, pool.length)),
+      curse: st.rng.pick(CURSE_POOL)
+    };
+    st.screen = 'shrine';
   } else if (node.type === 'treasure') {
     st.treasure = { relic: randomRelic(), gold: st.rng.int(35, 65), potion: st.rng.pick(POTION_POOL), claimed: false };
     st.screen = 'treasure';
@@ -569,16 +687,16 @@ function drawTitle() {
   text(ctx, '🔥  Climb the collapsing clocktower. Draft your deck. Snuff out The Hollow Hour.  🔥', 640, 156, 20, COLORS.gold, 'center', '700');
   panel(ctx, 360, 186, 560, 224);
   const lines = [
-    '🗺  Branching 10-floor tower: elites, shops, events',
-    '🃏  32 cards · 18 relics · 12 enemies · read intents ⚔ ☠',
-    '⚡  COMBO: every 3rd card bursts for AoE damage',
-    '🧪  Potion belt (Z/X/C) + ☀ DAWN NOVA ultimate (F)',
-    '🔥  Fuse two basics into an upgraded rare at the shop',
-    '👑  Elite affixes + boss Phase 2: beware the Midnight Toll'
+    '🗺  Branching 10-floor tower: elites, shops, shrines, events',
+    '🃏  36 cards · 20 relics · 12 enemies · read intents ⚔ ☠',
+    '🦋  Ember Moth familiar strikes every turn — upgrade it!',
+    '✦  Shrine Blessings… paid for with Curse cards ☠',
+    '◆  Pick a Run Mutator: Glass Tower? Rich Vein? Frostbite?',
+    '⚡  Combo bursts · 🧪 potions · ☀ DAWN NOVA · 🔥 Fusion Forge'
   ];
   lines.forEach((l, i) => text(ctx, l, 640, 218 + i * 33, 18.5, COLORS.parchment, 'center', '600'));
-  addButton(465, 432, 350, 66, '▶  BEGIN THE CLIMB', () => { st.screen = 'map'; sfx.select(); },
-    { accent: true, size: 23, sub: `seed ${st.seed} · HP 72 · 60 gold${st.ascension ? ` · Ascension ${st.ascension}` : ''}` });
+  addButton(465, 432, 350, 66, '▶  BEGIN THE CLIMB', () => { st.screen = 'mutator'; sfx.select(); },
+    { accent: true, size: 23, sub: `seed ${st.seed} · HP 72 · 60 gold · pick a Mutator ◆${st.ascension ? ` · Ascension ${st.ascension}` : ''}` });
   // v3 meta: Ascension difficulty ladder + Daily Run (same tower for everyone today).
   addButton(375, 516, 255, 54, `🔥 Ascension ${st.ascension} ▸`, () => {
     st.ascension = (st.ascension + 1) % 6; sfx.select();
@@ -588,11 +706,83 @@ function drawTitle() {
     const dailySeed = d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate();
     const asc = st.ascension;
     newRun(dailySeed, asc);
-    st.screen = 'map'; sfx.relic();
+    st.screen = 'mutator'; sfx.relic();
     toast(`📅 Daily tower — seed ${dailySeed}. Same climb for everyone today!`);
   }, { size: 19, sub: 'one seeded tower per day' });
   text(ctx, 'Click cards to play · 1–5 play card · Z/X/C potions · F Dawn Nova · E end turn · M mute', 640, 612, 16, COLORS.dim, 'center', '600');
   text(ctx, 'A roguelike deckbuilder — every run a new tower, every deck your own.', 640, 642, 16, COLORS.dim, 'center', '600');
+}
+
+// v5 RUN MUTATOR choice: 1 of 3 run-bending rules, picked before the climb.
+function drawMutator() {
+  drawBackground(ctx, time, 'boss');
+  drawHud(ctx, st);
+  drawKeeper(ctx, 150, 420, time, 0);
+  drawFamiliar(ctx, 262, 330, time, st.familiarLevel);
+  text(ctx, '🦋 Ember Moth Lv1', 262, 408, 15, '#ffb35c', 'center', '700');
+  titleBlock('◆ CHOOSE YOUR MUTATOR', 'One rule bends this whole run. Choose wisely, keeper.', 118);
+  st.mutatorChoices.forEach((id, i) => {
+    const m = MUTATORS[id];
+    const x = 352 + i * 288, y = 206, w = 264, h = 300;
+    const hover = mouse.x >= x && mouse.x <= x + w && mouse.y >= y && mouse.y <= y + h;
+    panel(ctx, x, y, w, h, hover ? 'rgba(52,30,54,0.96)' : 'rgba(24,14,26,0.94)',
+          hover ? '#ffd97a' : 'rgba(201,167,255,0.7)');
+    text(ctx, m.icon, x + w / 2, y + 58, 54, '#fff', 'center', '400');
+    text(ctx, m.name, x + w / 2, y + 112, 25, '#ffe9bd', 'center', '800');
+    panel(ctx, x + 18, y + 134, w - 36, 34, 'rgba(52,30,84,0.92)', '#c9a7ff');
+    text(ctx, m.short, x + w / 2, y + 152, 14.5, '#ecdefc', 'center', '800');
+    ctx.font = "600 16px Georgia, serif";
+    const words = m.text.split(' '); let line = '', ly = y + 196;
+    for (const wd of words) {
+      if (ctx.measureText(line + ' ' + wd).width > w - 44 && line) {
+        text(ctx, line, x + w / 2, ly, 16, COLORS.parchment, 'center', '600'); ly += 24; line = wd;
+      } else line = line ? line + ' ' + wd : wd;
+    }
+    if (line) text(ctx, line, x + w / 2, ly, 16, COLORS.parchment, 'center', '600');
+    addButton(x + 32, y + h - 58, w - 64, 44, `◆ Take ${m.name.split(' ')[0]}`, () => chooseMutator(id),
+      { accent: hover, size: 18 });
+    buttons.push({ x, y, w, h: h - 64, invisible: true, action: () => chooseMutator(id) });
+  });
+  text(ctx, 'Your Ember Moth 🦋 strikes the front enemy every turn (4 dmg + 1 Burn) — upgrade it at shops & rests.',
+       640, 556, 16.5, COLORS.gold, 'center', '700');
+  text(ctx, 'Shrines ✦ offer permanent Blessings… for a Curse card ☠ in your deck. The tower provides. The tower collects.',
+       640, 586, 16, COLORS.dim, 'center', '600');
+}
+
+// v5 SHRINE: pick 1 of 3 Blessings; the shown Curse enters your deck. Or leave.
+function drawShrine() {
+  drawBackground(ctx, time, 'map');
+  drawHud(ctx, st);
+  const curse = CARDS[st.shrine.curse];
+  titleBlock('✦ SHRINE OF THE HOLLOW SAINT', 'A blessing for a curse. The saint always collects.', 112);
+  text(ctx, '✦', 640, 196, 64, '#c9a7ff', 'center', '400');
+  panel(ctx, 330, 232, 620, 46, 'rgba(52,14,20,0.94)', '#e5484d');
+  text(ctx, `☠ Price: ${curse.icon} ${curse.name} curse → your deck: ${curse.text}`,
+       640, 256, 15.5, '#ffd9d4', 'center', '800');
+  st.shrine.choices.forEach((id, i) => {
+    const b = BLESSINGS[id];
+    const x = 196 + i * 304, y = 306, w = 280, h = 216;
+    const hover = mouse.x >= x && mouse.x <= x + w && mouse.y >= y && mouse.y <= y + h;
+    panel(ctx, x, y, w, h, hover ? 'rgba(44,28,64,0.97)' : 'rgba(24,14,26,0.94)',
+          hover ? '#ffd97a' : 'rgba(201,167,255,0.7)');
+    text(ctx, b.icon, x + w / 2, y + 44, 42, '#fff', 'center', '400');
+    text(ctx, b.name, x + w / 2, y + 88, 23, '#ffe9bd', 'center', '800');
+    panel(ctx, x + 16, y + 106, w - 32, 32, 'rgba(52,30,84,0.92)', '#c9a7ff');
+    text(ctx, b.short, x + w / 2, y + 123, 14.5, '#ecdefc', 'center', '800');
+    ctx.font = "600 15px Georgia, serif";
+    const words = b.text.split(' '); let line = '', ly = y + 158;
+    for (const wd of words) {
+      if (ctx.measureText(line + ' ' + wd).width > w - 40 && line) {
+        text(ctx, line, x + w / 2, ly, 15, COLORS.parchment, 'center', '600'); ly += 21; line = wd;
+      } else line = line ? line + ' ' + wd : wd;
+    }
+    if (line) text(ctx, line, x + w / 2, ly, 15, COLORS.parchment, 'center', '600');
+    buttons.push({ x, y, w, h, invisible: true, action: () => takeBlessing(id) });
+  });
+  addButton(520, 552, 240, 52, 'Leave unblessed ⏭', () => completeNode(), { size: 18 });
+  text(ctx, `Blessings so far: ${st.blessings.length ? st.blessings.map(id => BLESSINGS[id].name).join(' · ') : 'none'}`
+    + (hasRelic('shrinebell') ? '   ·   ✦ Shrine Bell: taking one heals 8' : ''),
+       640, 632, 15, COLORS.dim, 'center', '600');
 }
 
 function drawMap() {
@@ -670,37 +860,52 @@ function drawMap() {
        640, 662, 16, COLORS.parchment, 'center', '700');
   // Legend — fully right of the board (nodes end at x 946, board at x 1008).
   panel(ctx, 1020, 150, 224, 252, 'rgba(16,10,22,0.88)');
-  text(ctx, 'LEGEND', 1132, 176, 16, COLORS.gold, 'center', '800');
+  text(ctx, 'LEGEND', 1132, 174, 16, COLORS.gold, 'center', '800');
   Object.values(NODE_INFO).forEach((info, i) => {
-    text(ctx, `${info.icon}  ${info.label}`, 1046, 208 + i * 30, 16.5, COLORS.parchment, 'left', '600');
+    text(ctx, `${info.icon}  ${info.label}`, 1046, 202 + i * 27, 16, COLORS.parchment, 'left', '600');
   });
-  // v4 systems legend under the node legend.
-  panel(ctx, 1020, 418, 224, 148, 'rgba(16,10,22,0.88)');
-  text(ctx, 'YOUR ARSENAL', 1132, 442, 15, COLORS.gold, 'center', '800');
+  // v5 systems legend under the node legend.
+  panel(ctx, 1020, 418, 224, 176, 'rgba(16,10,22,0.88)');
+  text(ctx, 'YOUR ARSENAL', 1132, 440, 15, COLORS.gold, 'center', '800');
   const arsenal = [
+    `🦋 Moth Lv${st.familiarLevel} strikes/turn`,
+    '✦ Shrine: Blessing ⇄ Curse ☠',
     `🧪 Potions ${st.potions.length}/${st.maxPotions} — Z/X/C`,
     '☀ Surge → DAWN NOVA — F',
     '⚡ Combo burst every 3rd card',
     '🔥 Fuse 2 basics → rare +'
   ];
-  arsenal.forEach((l, i) => text(ctx, l, 1036, 472 + i * 26, 14.5, COLORS.parchment, 'left', '600'));
-  // v4 expedition panel (left of the board): run state + one honest tip.
-  panel(ctx, 24, 238, 228, 252, 'rgba(16,10,22,0.88)');
-  text(ctx, '🏮 EXPEDITION', 138, 264, 16, COLORS.gold, 'center', '800');
+  arsenal.forEach((l, i) => text(ctx, l, 1036, 468 + i * 24, 14, COLORS.parchment, 'left', '600'));
+  // v5 expedition panel (left of the board): run state incl. Mutator, active
+  // Blessings and familiar level, plus one honest tip.
+  panel(ctx, 24, 214, 228, 302, 'rgba(16,10,22,0.88)');
+  text(ctx, '🏮 EXPEDITION', 138, 240, 16, COLORS.gold, 'center', '800');
   const tip = st.hp < st.maxHp * 0.35 ? '⚠ Low HP — find Rest/Shop!'
-    : st.gold >= 140 ? '🪙 Rich — try Shop Fusion!'
+    : st.gold >= 140 ? '🪙 Rich — Fusion or Moth Lv up!'
     : st.potions.length === 0 ? '🧪 Belt empty — hunt elites!'
     : '👑 Save Surge for the boss.';
+  const f = familiarStats();
   const rows = [
     `♥ HP ${st.hp} / ${st.maxHp}`,
     `🪙 Gold ${st.gold} · 🂠 Deck ${st.deck.length}`,
     `🏺 Relics ${st.relics.length} · 🧪 Potions ${st.potions.length}/${st.maxPotions}`,
     `🗼 Floor ${Math.min(st.floor + 1, 11)} of 11${st.ascension ? ` · 🔥 Asc ${st.ascension}` : ''}`,
-    `💀 Snuffed ${st.stats.kills} · ⚡ Best combo ×${st.stats.bestCombo || 0}`
+    `💀 Snuffed ${st.stats.kills} · ⚡ Best combo ×${st.stats.bestCombo || 0}`,
+    st.mutator ? `◆ ${MUTATORS[st.mutator].name}` : '◆ No mutator',
+    st.mutator ? `   ${MUTATORS[st.mutator].short}` : '',
+    st.blessings.length ? `✦ ${st.blessings.map(id => BLESSINGS[id].short).join(' · ')}` : '✦ No blessing yet — find a Shrine',
+    `🦋 Ember Moth Lv${f.level} · ${f.dmg} dmg + ${f.burn} Burn`
   ];
-  rows.forEach((l, i) => text(ctx, l, 40, 298 + i * 28, 15, COLORS.parchment, 'left', '600'));
-  panel(ctx, 36, 436, 204, 42, 'rgba(52,30,10,0.92)', COLORS.gold);
-  text(ctx, tip, 138, 458, 13.5, '#ffe9bd', 'center', '700');
+  rows.forEach((l, i) => {
+    if (!l) return;
+    ctx.font = "600 14.5px Georgia, serif";
+    const lw = ctx.measureText(l).width;
+    const size = lw > 204 ? Math.max(11, 14.5 * 204 / lw) : 14.5;
+    text(ctx, l, 38, 272 + i * 25, size,
+         i >= 5 ? (i === 8 ? '#ffb35c' : '#c9a7ff') : COLORS.parchment, 'left', '600');
+  });
+  panel(ctx, 36, 462, 204, 42, 'rgba(52,30,10,0.92)', COLORS.gold);
+  text(ctx, tip, 138, 484, 13, '#ffe9bd', 'center', '700');
 }
 
 function cardFanPositions(n) {
@@ -720,6 +925,31 @@ function drawCombat() {
   drawBackground(ctx, time, c.nodeType === 'boss' ? 'boss' : 'combat');
   drawHud(ctx, st);
   drawKeeper(ctx, 215, 368, time, st.keeperFlash);
+  // v5 EMBER MOTH familiar beside the keeper, with its own intent chip:
+  // it strikes the front enemy at end of your turn.
+  {
+    const f = familiarStats();
+    drawFamiliar(ctx, 348, 288, time, f.level);
+    panel(ctx, 226, 352, 244, 36, 'rgba(52,30,10,0.94)', '#ffb35c');
+    text(ctx, `🦋 Ember Moth Lv${f.level}: ${f.dmg} dmg + ${f.burn} Burn`, 348, 371, 15.5, '#ffe3c4', 'center', '800');
+  }
+  // v5 run chips (left column, under the potion belt): Mutator + Blessings.
+  {
+    const lines = [];
+    if (st.mutator) lines.push([`◆ ${MUTATORS[st.mutator].name}: ${MUTATORS[st.mutator].short}`, '#c9a7ff']);
+    for (const id of st.blessings.slice(0, 3))
+      lines.push([`✦ ${BLESSINGS[id].name}: ${BLESSINGS[id].short}`, '#a8e8c8']);
+    if (st.blessings.length > 3) lines.push([`✦ +${st.blessings.length - 3} more blessings`, '#a8e8c8']);
+    if (lines.length) {
+      panel(ctx, 14, 254, 244, 18 + lines.length * 24, 'rgba(20,12,30,0.92)', 'rgba(201,167,255,0.65)');
+      lines.forEach(([label, color], i) => {
+        ctx.font = "700 13.5px Georgia, serif";
+        const lw = ctx.measureText(label).width;
+        const size = lw > 250 ? 11 : lw > 228 ? 12 : 13.5;
+        text(ctx, label, 24, 275 + i * 24, size, color, 'left', '700');
+      });
+    }
+  }
   text(ctx, 'Last Lantern Keeper', 215, 500, 16, COLORS.parchment, 'center', '700');
   bar(ctx, 118, 514, 194, 20, st.hp / st.maxHp, '#c94f30', `♥ ${Math.max(0, st.hp)} / ${st.maxHp}`);
   const pChips = [];
@@ -749,9 +979,10 @@ function drawCombat() {
         text(ctx, `${POTIONS[pid].name.split(' ')[0]} ${'ZXCV'[i]}`, sx + (slotW - 6) / 2, 228, 11, POTIONS[pid].color, 'center', '800');
         buttons.push({ x: sx, y: 190, w: slotW - 6, h: 50, invisible: true, action: () => usePotion(i) });
         if (hover) {
-          panel(ctx, 14, 252, 272, 52, 'rgba(14,20,18,0.96)', POTIONS[pid].color);
-          text(ctx, `${POTIONS[pid].icon} ${POTIONS[pid].name} [${'ZXCV'[i]}]`, 28, 268, 15, '#ffe9bd', 'left', '800');
-          text(ctx, POTIONS[pid].text, 28, 290, 13.5, COLORS.parchment, 'left', '600');
+          // Tooltip sits right of the belt so it never covers the run chips.
+          panel(ctx, 204, 164, 280, 52, 'rgba(14,20,18,0.96)', POTIONS[pid].color);
+          text(ctx, `${POTIONS[pid].icon} ${POTIONS[pid].name} [${'ZXCV'[i]}]`, 218, 180, 15, '#ffe9bd', 'left', '800');
+          text(ctx, POTIONS[pid].text, 218, 202, 13.5, COLORS.parchment, 'left', '600');
         }
       } else {
         text(ctx, '·', sx + (slotW - 6) / 2, 214, 22, 'rgba(180,170,190,0.5)', 'center', '700');
@@ -783,7 +1014,7 @@ function drawCombat() {
   // for DAWN NOVA (18 AoE + heal 10 + 12 Block + cleanse).
   {
     const surge = Math.floor(c.surge || 0), ready = surge >= 100;
-    panel(ctx, 300, 416, 440, 50, ready ? 'rgba(74,44,8,0.96)' : 'rgba(40,14,26,0.94)',
+    panel(ctx, 300, 416, 472, 50, ready ? 'rgba(74,44,8,0.96)' : 'rgba(40,14,26,0.94)',
           ready ? '#ffd97a' : '#ff8ac2');
     text(ctx, `⚡ COMBO ×${c.combo || 0}`, 318, 434, 19, '#ffd9ec', 'left', '800');
     text(ctx, 'burst every 3rd card', 318, 454, 12, COLORS.dim, 'left', '600');
@@ -796,19 +1027,24 @@ function drawCombat() {
     }
     ctx.strokeStyle = 'rgba(255,217,122,0.4)'; ctx.lineWidth = 1.5;
     ctx.beginPath(); ctx.moveTo(528, 424); ctx.lineTo(528, 458); ctx.stroke();
-    text(ctx, ready ? '☀ DAWN NOVA READY [F]' : `☀ SURGE ${surge}%`, 542, 434, 17,
+    text(ctx, ready ? '☀ DAWN NOVA READY [F]' : `☀ SURGE ${surge}%`, 542, 434, 16.5,
          ready ? '#ffe9bd' : COLORS.gold, 'left', '800');
-    bar(ctx, 542, 447, 182, 13, surge / 100, '#f2a63d', '');
-    buttons.push({ x: 528, y: 416, w: 212, h: 50, invisible: true,
+    bar(ctx, 542, 447, 214, 13, surge / 100, '#f2a63d', '');
+    buttons.push({ x: 528, y: 416, w: 244, h: 50, invisible: true,
       disabled: !ready, action: () => useSurge() });
   }
   // Cover staging only: title ribbon over the boss fight, starting right of
   // the relic bar (ends x=282) and ending at x=860 so the boss intent plate
   // stays fully visible.
   if (st.coverTitle) {
-    panel(ctx, 322, 58, 538, 88, 'rgba(18,8,18,0.9)', COLORS.gold);
-    text(ctx, '🔥 EMBERFALL DECK 🔥', 591, 90, 40, '#ffe9bd', 'center', '800');
-    text(ctx, '32 cards · Potions · Combo · ☀ Dawn Nova', 591, 126, 18.5, COLORS.gold, 'center', '700');
+    panel(ctx, 322, 56, 538, 128, 'rgba(18,8,18,0.92)', COLORS.gold);
+    text(ctx, '🔥 EMBERFALL DECK 🔥', 591, 84, 38, '#ffe9bd', 'center', '800');
+    text(ctx, '36 cards · 20 relics · Combo · ☀ Dawn Nova', 591, 114, 17.5, COLORS.gold, 'center', '700');
+    // v5 feature strip: every new system named, readable at thumbnail scale.
+    panel(ctx, 338, 128, 506, 24, 'rgba(52,30,84,0.92)', '#c9a7ff');
+    text(ctx, '🦋 FAMILIAR  ·  ✦ BLESSINGS & CURSES  ·  ◆ MUTATORS', 591, 141, 15, '#ecdefc', 'center', '800');
+    panel(ctx, 338, 156, 506, 24, 'rgba(52,30,10,0.92)', '#ffb35c');
+    text(ctx, '🧪 POTIONS  ·  ☀ DAWN NOVA  ·  🔥 FUSION FORGE', 591, 169, 15, '#ffe3c4', 'center', '800');
   }
 
   // Energy orb + piles
@@ -832,7 +1068,7 @@ function drawCombat() {
     const lift = c.selected === i ? 44 : hover ? 30 : 0;
     drawCard(ctx, inst, pos.x, pos.y - lift, 150, 208, {
       hover, selected: c.selected === i,
-      playable: cardStats(inst).cost <= c.energy && !c.busy,
+      playable: effectiveCost(inst) <= c.energy && !c.busy,
       angle: c.selected === i || hover ? 0 : pos.angle
     });
     // Hotkey badge bottom-right, in its own pill — top-right used to sit on the card name.
@@ -857,8 +1093,8 @@ function drawCombat() {
       const total = raw * (s.hits || 1);
       preview = ` · ≈${total} dmg${total - tgt.block >= tgt.hp ? ' ☠ LETHAL!' : ''}`;
     }
-    panel(ctx, 420, 362, 440, 42, 'rgba(30,12,20,0.92)', '#ffd97a');
-    text(ctx, `🎯 ${s.name}${preview} — click target (Esc)`, 640, 384, 17, '#ffe9bd', 'center', '700');
+    panel(ctx, 482, 362, 440, 42, 'rgba(30,12,20,0.92)', '#ffd97a');
+    text(ctx, `🎯 ${s.name}${preview} — click target (Esc)`, 702, 384, 17, '#ffe9bd', 'center', '700');
   }
   addButton(1082, 584, 172, 62, c.busy ? '⏳ ENEMY TURN…' : 'END TURN ⏭',
     () => endTurn(), { accent: !c.busy, disabled: c.busy, size: 20, sub: 'E / Enter' });
@@ -868,7 +1104,9 @@ function clickCard(i) {
   const c = st.combat;
   if (!c || c.busy) return;
   const s = cardStats(c.hand[i]);
-  if (s.cost > c.energy) { toast(`Not enough Energy — ${s.name} costs ${s.cost}, you have ${c.energy}.`); return; }
+  if (s.unplayable) { toast(`☠ ${s.name} is a Curse — unplayable! Lose 2 HP at end of turn.`); sfx.curse(); return; }
+  const cost = effectiveCost(c.hand[i]);
+  if (cost > c.energy) { toast(`Not enough Energy — ${s.name} costs ${cost}, you have ${c.energy}.`); return; }
   if (s.target === 'enemy' && c.enemies.filter(e => e.hp > 0).length > 1) {
     c.selected = c.selected === i ? -1 : i;
     sfx.select();
@@ -895,7 +1133,8 @@ function drawReward() {
     drawCard(ctx, inst, x, y - (hover ? 14 : 0), 184, 256, { hover });
     // v4 archetype tag + upgrade preview under each offer.
     const s = cardStats(inst), su = cardStats({ id: inst.id, up: true });
-    const tag = s.poison ? '☣ POISON build' : s.stun ? '💫 STUN control' : s.execute ? '🌙 EXECUTE finisher'
+    const tag = s.mothStrike ? '🦋 FAMILIAR synergy' : s.blessingEnergy ? '✦ BLESSING synergy'
+      : s.poison ? '☣ POISON build' : s.stun ? '💫 STUN control' : s.execute ? '🌙 EXECUTE finisher'
       : s.burn ? '🔥 BURN build' : s.aoe ? '💥 AoE clear' : s.block && !s.dmg ? '🛡 DEFENSE' : '⚔ DAMAGE';
     const deltas = ['dmg', 'block', 'burn', 'heal', 'poison'].filter(k => su[k] > s[k])
       .map(k => `${k} ${s[k]}→${su[k]}`).join(' · ');
@@ -910,7 +1149,12 @@ function drawReward() {
     }});
   });
   addButton(545, 572, 190, 50, 'Skip card ⏭', () => completeNode(), { size: 18 });
-  text(ctx, `Deck: ${st.deck.length} cards · HP ${st.hp}/${st.maxHp} · 🪙 ${st.gold}`, 640, 640, 17, COLORS.dim, 'center', '700');
+  text(ctx, `Deck: ${st.deck.length} cards · HP ${st.hp}/${st.maxHp} · 🪙 ${st.gold} · 🦋 Moth Lv${st.familiarLevel}`
+    + (st.mutator ? ` · ◆ ${MUTATORS[st.mutator].name}` : '')
+    + (st.blessings.length ? ` · ✦ ${st.blessings.length} blessing${st.blessings.length > 1 ? 's' : ''}` : ''),
+       640, 640, 16, COLORS.dim, 'center', '700');
+  text(ctx, '✦ Shrines grant Blessings — paid for with a Curse card ☠ in your deck.',
+       640, 668, 15, '#c9a7ff', 'center', '700');
 }
 
 function drawRest() {
@@ -927,12 +1171,20 @@ function drawRest() {
     panel(ctx, 420, 356, 440, 50, 'rgba(24,14,26,0.92)', COLORS.gold);
     text(ctx, `⬆ Upgrade preview: ${CARDS[st.restCard.id].name} +  (${deltas})`, 640, 382, 17, '#ffe9bd', 'center', '700');
   }
-  addButton(330, 430, 290, 76, '❤ Rest & Heal', () => { heal(Math.round(st.maxHp * 0.3)); completeNode(); },
+  addButton(196, 430, 272, 76, '❤ Rest & Heal', () => { heal(Math.round(st.maxHp * 0.3)); completeNode(); },
     { accent: true, size: 21, sub: `heal ${Math.round(st.maxHp * 0.3)} HP (30%)` });
   const up = st.restCard;
-  addButton(660, 430, 290, 76, up ? `⬆ Upgrade ${CARDS[up.id].name}` : '⬆ Nothing to upgrade',
+  addButton(484, 430, 272, 76, up ? `⬆ Upgrade ${CARDS[up.id].name}` : '⬆ Nothing to upgrade',
     () => { if (up) { up.up = true; toast(`⬆ ${CARDS[up.id].name} + !`); sfx.relic(); } completeNode(); },
-    { size: 19, disabled: !up, sub: up ? 'permanent + bonus' : 'all cards upgraded' });
+    { size: 18, disabled: !up, sub: up ? 'permanent + bonus' : 'all cards upgraded' });
+  // v5: feed the Ember Moth at the campfire (cheaper than the shop).
+  const mothPrice = FAMILIAR.levels[st.familiarLevel]?.upgradeCost || 0;
+  const nextF = FAMILIAR.levels[Math.min(3, st.familiarLevel + 1)];
+  addButton(772, 430, 272, 76,
+    st.familiarLevel >= 3 ? '🦋 Moth Lv3 MAX' : `🦋 Feed Moth → Lv${st.familiarLevel + 1}`,
+    () => { if (upgradeFamiliar(mothPrice)) completeNode(); },
+    { size: 19, disabled: st.familiarLevel >= 3 || st.gold < mothPrice,
+      sub: st.familiarLevel >= 3 ? 'maximum flame' : `🪙 ${mothPrice} · ${nextF.dmg} dmg + ${nextF.burn} Burn/turn` });
   addButton(545, 540, 190, 50, 'Leave ⏭', () => completeNode(), { size: 17 });
 }
 function burstFlames() {
@@ -1009,23 +1261,37 @@ function drawShop() {
       gainRelic(offer.id); toast(`🏺 Gained ${r.icon} ${r.name}!`);
     }, { size: 16, disabled: offer.sold || st.gold < offer.price });
   });
-  addButton(206, 560, 200, 58, `❤ Heal 18 HP`, () => {
+  addButton(206, 560, 156, 58, `❤ Heal 18 HP`, () => {
     if (st.gold < st.shop.healPrice) { toast('Not enough gold.'); return; }
     st.gold -= st.shop.healPrice; heal(18);
-  }, { size: 18, sub: `🪙 ${st.shop.healPrice}`, disabled: st.gold < st.shop.healPrice || st.hp >= st.maxHp });
-  addButton(418, 560, 240, 58, '🗑 Remove a basic', () => {
+  }, { size: 17, sub: `🪙 ${st.shop.healPrice}`, disabled: st.gold < st.shop.healPrice || st.hp >= st.maxHp });
+  addButton(370, 560, 186, 58, '🗑 Remove a basic', () => {
     if (st.gold < st.shop.removePrice) { toast('Not enough gold.'); return; }
     st.gold -= st.shop.removePrice; removeBasic(); sfx.coin();
-  }, { size: 18, sub: `🪙 ${st.shop.removePrice} · thinner deck`, disabled: st.gold < st.shop.removePrice });
+  }, { size: 17, sub: `🪙 ${st.shop.removePrice} · thinner deck`, disabled: st.gold < st.shop.removePrice });
+  // v5 FAMILIAR UPGRADE: feed the Ember Moth, Lv1→2→3 (dmg + Burn per turn).
+  {
+    const f = familiarStats();
+    const nextF = FAMILIAR.levels[Math.min(3, st.familiarLevel + 1)];
+    const price = st.shop.mothPrice ?? FAMILIAR.levels[st.familiarLevel]?.upgradeCost ?? 0;
+    addButton(564, 560, 216, 58,
+      st.familiarLevel >= 3 ? '🦋 Moth Lv3 MAX' : `🦋 Moth Lv${f.level} → Lv${f.level + 1}`, () => {
+      if (upgradeFamiliar(price)) st.shop.mothPrice =
+        Math.round((FAMILIAR.levels[st.familiarLevel]?.upgradeCost || 0) * (hasRelic('haggle') ? 0.75 : 1));
+    }, { size: 18, accent: st.familiarLevel < 3 && st.gold >= price,
+         sub: st.familiarLevel >= 3 ? `${f.dmg} dmg + ${f.burn} Burn/turn · max`
+           : `familiar → ${nextF.dmg} dmg + ${nextF.burn} Burn · 🪙 ${price}`,
+         disabled: st.familiarLevel >= 3 || st.gold < price });
+  }
   // v4 FUSION FORGE: melt the two previewed basics into an upgraded rare.
   const pair = fusionPreview();
-  addButton(670, 560, 252, 58,
+  addButton(788, 560, 214, 58,
     pair ? `🔥 Fuse ${CARDS[pair[0].id].name.split(' ')[0]} + ${CARDS[pair[1].id].name.split(' ')[0]}` : '🔥 Fusion Forge', () => {
     if (!pair || st.gold < st.shop.fusionPrice) { toast('Fusion needs 2 basics + gold.'); return; }
     st.gold -= st.shop.fusionPrice;
     if (!fuseCards()) st.gold += st.shop.fusionPrice;
   }, { size: 18, accent: !!pair && st.gold >= st.shop.fusionPrice,
-       sub: pair ? `melt 2 basics → upgraded rare · 🪙 ${st.shop.fusionPrice}`
+       sub: pair ? `2 basics → rare + · 🪙 ${st.shop.fusionPrice}`
                  : 'needs 2 basic cards',
        disabled: !pair || st.gold < st.shop.fusionPrice });
   addButton(1010, 560, 190, 58, 'Leave shop ⏭', () => completeNode(), { accent: true, size: 18 });
@@ -1073,26 +1339,29 @@ function drawEnd(victory) {
   titleBlock(victory ? '🌅 DAWN BREAKS — YOU WIN!' : '🕯 THE LANTERN GOES OUT',
     victory ? 'The Hollow Hour is snuffed. The tower clock ticks toward morning again.'
             : `Your light faded on floor ${st.floor + 1}. The tower keeps your deck… this time.`, 132);
-  panel(ctx, 420, 420, 440, 186);
+  panel(ctx, 400, 408, 480, 198);
   const rows = [
     `Seed ${st.seed} · Floors cleared ${st.stats.floorsCleared}`,
     `Enemies snuffed ${st.stats.kills} · Cards played ${st.stats.cardsPlayed}`,
     `Damage dealt ${st.stats.damageDealt} · Gold earned ${st.stats.goldEarned}`,
     `Final deck ${st.deck.length} cards · Relics ${st.relics.length} · Best combo ×${st.stats.bestCombo || 0}${st.ascension ? ` · Ascension ${st.ascension}` : ''}`,
-    `🧪 Potions used ${st.stats.potionsUsed || 0} · ☀ Dawn Novas ${st.stats.novas || 0} · 🔥 Fusions ${st.stats.fusions || 0}`
+    `🧪 Potions used ${st.stats.potionsUsed || 0} · ☀ Dawn Novas ${st.stats.novas || 0} · 🔥 Fusions ${st.stats.fusions || 0}`,
+    `🦋 Moth Lv${st.familiarLevel} (${st.stats.mothStrikes || 0} strikes) · ✦ Blessings ${st.blessings.length}`
+      + (st.mutator ? ` · ◆ ${MUTATORS[st.mutator].name}` : '')
   ];
-  rows.forEach((r, i) => text(ctx, r, 640, 452 + i * 32, 17.5, COLORS.parchment, 'center', '600'));
+  rows.forEach((r, i) => text(ctx, r, 640, 438 + i * 30, 17, COLORS.parchment, 'center', '600'));
   addButton(495, 622, 290, 58, '🔁 New run (new seed)', () => {
     newRun(Math.floor(Math.random() * 900000) + 1000, st.ascension);
-    st.screen = 'map'; sfx.select();
+    st.screen = 'mutator'; sfx.select();
   }, { accent: true, size: 19 });
 }
 
 // ---------------------------------------------------------------- shot mode
 // Deterministic staged states for screenshots: ?shot=cover|map|reward|shop&seed=7
-// v4 cover = the single most dramatic frame: Phase-2 boss (Midnight Toll
-// ticking), combo burst + Dawn Nova ready, potion belt stocked, a card ghost
-// mid-flight, Burn+Poison+Vulnerable stacked, HEAVY intent, title ribbon.
+// v5 cover = the single most dramatic frame: Phase-2 boss (Midnight Toll
+// ticking), Ember Moth Lv3 + intent chip, Glass Tower mutator + Blessing chips,
+// combo burst + Dawn Nova ready, potion belt stocked, a card ghost mid-flight,
+// Burn+Poison+Vulnerable stacked, HEAVY intent, feature-strip title ribbon.
 function setupShot(kind, seed) {
   newRun(seed, kind === 'cover' || kind === 'map' ? 2 : 0);
   st.floaters = []; st.particles = []; st.effects = [];
@@ -1106,7 +1375,7 @@ function setupShot(kind, seed) {
       drawPile: Array.from({ length: 7 }, () => ({ id: 'strike', up: false })),
       hand: handIds.map(h => typeof h === 'string' ? { id: h, up: false } : h),
       discard: [{ id: 'guard', up: false }, { id: 'strike', up: false }], exhaust: [],
-      energy: 3, maxEnergy: 3, turn: 3, selected: -1, busy: false, combo: 0, surge: 20,
+      energy: 3, maxEnergy: 3, turn: 3, selected: -1, busy: false, combo: 0, surge: 20, playedThisTurn: 3,
       strength: 1, weak: 0, vuln: 0, banner: '', bannerT: 0
     };
     st.screen = 'combat';
@@ -1117,10 +1386,14 @@ function setupShot(kind, seed) {
     // Dawn Nova ready, potion belt full, card ghost mid-flight, five relics.
     st.floor = 10; st.hp = 47; st.maxHp = 84; st.gold = 238; st.block = 14;
     st.coverTitle = true; st.hideRelicNames = true;
-    st.relics = ['brasskey', 'oilheart', 'venomvial', 'combobell', 'surgelantern'];
+    st.relics = ['brasskey', 'oilheart', 'venomvial', 'combobell', 'mothlantern'];
     st.potions = ['ember', 'iron', 'swift'];
+    // v5 systems on the cover: Moth Lv3 (+Moth Lantern = 11 dmg), Glass Tower
+    // mutator, two shrine Blessings — all chipped in the left HUD column.
+    st.familiarLevel = 3; st.mutator = 'glass';
+    st.blessings = ['firstfree', 'comboheal'];
     st.deck = Array.from({ length: 19 }, () => ({ id: 'strike', up: false }));
-    stageCombat(['boss'], [{ id: 'inferno', up: true }, 'shatter', 'venom', 'supernova', 'waltz'], ([boss]) => {
+    stageCombat(['boss'], [{ id: 'inferno', up: true }, 'shatter', 'mothfire', 'supernova', 'blessedbell'], ([boss]) => {
       boss.x = 970; boss.y = 288;
       boss.hp = 71; boss.maxHp = 180; boss.burn = 7; boss.poison = 6; boss.vuln = 2; boss.strength = 3;
       boss.phase2 = true; boss.toll = 1; boss.intent = { k: 'big', amt: 25 };
@@ -1134,14 +1407,16 @@ function setupShot(kind, seed) {
         { kind: 'slash', x: 970, y: 264, angle: -0.65, color: '#ffe9bd', age: 0.08, life: 0.34 },
         { kind: 'ring', x: 970, y: 288, color: '#ff5a9d', age: 0.22, life: 0.55 });
       st.floaters.push({ x: 806, y: 196, str: '-32 CRIT!', color: '#ffd97a', size: 46, age: 0.12, life: 1.25 });
-      st.floaters.push({ x: 528, y: 388, str: '⚡ COMBO ×3 BURST!', color: '#ff8ac2', size: 37, age: 0.12, life: 1.25 });
+      // Combo floater sits right of the moth intent chip, above the combo meter.
+      st.floaters.push({ x: 668, y: 380, str: '⚡ COMBO ×3 BURST!', color: '#ff8ac2', size: 34, age: 0.12, life: 1.25 });
       for (let i = 0; i < 22; i++) st.particles.push({
         x: boss.x + Math.sin(i * 2.3) * 150, y: boss.y - 60 + Math.cos(i * 1.7) * 115,
         vx: 0, vy: 0, r: 2.5 + (i % 3), color: i % 3 ? '#ff5a2d' : '#7be86a', age: 0.2, life: 1 });
     });
   } else if (kind === 'map') {
-    st.floor = 4; st.hp = 51; st.gold = 138; st.relics = ['brasskey', 'venomvial', 'combobell', 'coinpurse'];
+    st.floor = 4; st.hp = 51; st.gold = 138; st.relics = ['brasskey', 'venomvial', 'combobell', 'mothlantern'];
     st.potions = ['ember', 'swift', 'dawn'];
+    st.familiarLevel = 3; st.mutator = 'glass'; st.blessings = ['firstfree'];
     st.stats.kills = 9; st.stats.bestCombo = 6;
     st.deck = Array.from({ length: 15 }, () => ({ id: 'strike', up: false }));
     // Mark a believable climbed path.
@@ -1151,15 +1426,19 @@ function setupShot(kind, seed) {
       next.done = true; cur = next;
     }
     st.currentId = cur.id; st.floor = cur.floor;
+    // v5: a glowing, reachable Shrine node is the next choice on the map shot.
+    const shrineNode = cur.next.map(id => st.map.byId[id])[0];
+    if (shrineNode && shrineNode.type !== 'boss') shrineNode.type = 'shrine';
     st.screen = 'map';
   } else if (kind === 'reward') {
     st.floor = 5; st.hp = 44; st.gold = 176;
-    st.relics = ['brasskey', 'venomvial', 'combobell', 'warmcloak', 'surgelantern'];
+    st.relics = ['brasskey', 'venomvial', 'combobell', 'warmcloak'];
     st.potions = ['ember', 'iron', 'swift'];
+    st.familiarLevel = 2; st.mutator = 'richvein'; st.blessings = ['comboheal'];
     st.deck = Array.from({ length: 16 }, () => ({ id: 'strike', up: false }));
     st.reward = {
-      gold: 68, elite: true, relic: 'surgelantern', potion: 'swift',
-      cards: [{ id: 'shatter', up: false }, { id: 'guillotine', up: true }, { id: 'toxicrain', up: false }]
+      gold: 68, elite: true, relic: 'mothlantern', potion: 'swift',
+      cards: [{ id: 'mothfire', up: false }, { id: 'guillotine', up: true }, { id: 'blessedbell', up: false }]
     };
     st.screen = 'reward';
   } else if (kind === 'shop' || kind === 'boss') {
@@ -1168,21 +1447,22 @@ function setupShot(kind, seed) {
     st.floor = 6; st.hp = 52; st.maxHp = 84; st.gold = 264;
     st.relics = ['brasskey', 'oilheart', 'haggle'];
     st.potions = ['ember'];
+    st.familiarLevel = 2; st.mutator = 'glass'; st.blessings = ['firstfree'];
     st.deck = [{ id: 'strike', up: false }, { id: 'guard', up: false },
       ...Array.from({ length: 15 }, () => ({ id: 'strike', up: false }))];
     st.shop = {
       cards: [
-        { id: 'frozen', up: false, sold: false, price: 54 },
-        { id: 'venom', up: true, sold: false, price: 63 },
+        { id: 'mothfire', up: false, sold: false, price: 54 },
+        { id: 'blessedbell', up: true, sold: false, price: 63 },
         { id: 'inferno', up: false, sold: false, price: 86 }
       ],
       relics: [
-        { id: 'surgelantern', sold: false, price: 101 },
-        { id: 'satchel', sold: false, price: 101 }
+        { id: 'mothlantern', sold: false, price: 101 },
+        { id: 'shrinebell', sold: false, price: 101 }
       ],
       healPrice: 32, removePrice: 45,
       potion: { id: 'swift', sold: false, price: 36 },
-      fusionPrice: 56
+      fusionPrice: 56, mothPrice: 83
     };
     st.screen = 'shop';
   }
@@ -1195,6 +1475,8 @@ function draw() {
   ctx.save();
   if (st.shake > 0.2) ctx.translate((Math.random() - 0.5) * st.shake, (Math.random() - 0.5) * st.shake);
   if (st.screen === 'title') drawTitle();
+  else if (st.screen === 'mutator') drawMutator();
+  else if (st.screen === 'shrine') drawShrine();
   else if (st.screen === 'map') drawMap();
   else if (st.screen === 'combat') drawCombat();
   else if (st.screen === 'reward') drawReward();
@@ -1265,7 +1547,7 @@ window.addEventListener('keydown', (ev) => {
   unlockAudio();
   const key = ev.key.toLowerCase();
   if (key === 'm') { st.muted = toggleMute(); toast(st.muted ? '🔇 Sound muted' : '🔊 Sound on'); return; }
-  if (st.screen === 'title' && (key === 'enter' || key === ' ')) { st.screen = 'map'; return; }
+  if (st.screen === 'title' && (key === 'enter' || key === ' ')) { st.screen = 'mutator'; return; }
   if (st.screen !== 'combat' || !st.combat) return;
   if (key >= '1' && key <= '9') {
     const i = Number(key) - 1;

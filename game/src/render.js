@@ -211,6 +211,53 @@ export function drawKeeper(ctx, x, y, t, hurtFlash = 0) {
   ctx.restore();
 }
 
+// v5 EMBER MOTH familiar: a glowing moth hovering at the keeper's shoulder.
+// Bigger wings + a brighter crown flame at each level so Lv1→3 reads visually.
+export function drawFamiliar(ctx, x, y, t, level = 1) {
+  const bob = Math.sin(t * 3.1) * 6;
+  const flap = Math.sin(t * 11) * 0.38;
+  const sc = 0.82 + level * 0.14;
+  ctx.save(); ctx.translate(x, y + bob); ctx.scale(sc, sc);
+  const glow = ctx.createRadialGradient(0, 0, 4, 0, 0, 86);
+  glow.addColorStop(0, 'rgba(255,190,90,0.55)'); glow.addColorStop(1, 'rgba(255,140,50,0)');
+  ctx.fillStyle = glow; ctx.fillRect(-86, -86, 172, 172);
+  for (const dir of [-1, 1]) {
+    ctx.save(); ctx.scale(dir, 1); ctx.rotate(-flap * 0.45);
+    ctx.beginPath(); ctx.ellipse(44, -26, 50, 27, -0.55, 0, Math.PI * 2);
+    const wg = ctx.createRadialGradient(30, -30, 6, 44, -26, 58);
+    wg.addColorStop(0, '#ffe9bd'); wg.addColorStop(0.5, '#f08a2d'); wg.addColorStop(1, '#8a3a5f');
+    ctx.fillStyle = wg; ctx.fill();
+    ctx.strokeStyle = '#ffd97a'; ctx.lineWidth = 2.5; ctx.stroke();
+    ctx.beginPath(); ctx.ellipse(38, 12, 36, 20, 0.5, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(122,58,95,0.92)'; ctx.fill(); ctx.stroke();
+    for (const [sx, sy, sr] of [[58, -40, 9], [34, -20, 6], [42, 14, 5.5]]) {
+      ctx.beginPath(); ctx.arc(sx, sy, sr, 0, Math.PI * 2);
+      ctx.fillStyle = '#fff3c4'; ctx.shadowColor = '#ffb35c'; ctx.shadowBlur = 12; ctx.fill(); ctx.shadowBlur = 0;
+    }
+    ctx.restore();
+  }
+  ctx.beginPath(); ctx.ellipse(0, 4, 17, 40, 0, 0, Math.PI * 2);
+  const bg = ctx.createLinearGradient(0, -38, 0, 44);
+  bg.addColorStop(0, '#8a5a3a'); bg.addColorStop(1, '#3a2430');
+  ctx.fillStyle = bg; ctx.fill(); ctx.strokeStyle = '#ffd97a'; ctx.lineWidth = 2.5; ctx.stroke();
+  ctx.strokeStyle = '#ffd97a'; ctx.lineWidth = 3; ctx.lineCap = 'round';
+  for (const dir of [-1, 1]) {
+    ctx.beginPath(); ctx.moveTo(dir * 6, -34);
+    ctx.quadraticCurveTo(dir * 30, -64, dir * 42, -54); ctx.stroke();
+    ctx.beginPath(); ctx.arc(dir * 42, -54, 4.5, 0, Math.PI * 2);
+    ctx.fillStyle = '#ffd97a'; ctx.fill();
+  }
+  for (const ex of [-7, 7]) {
+    ctx.beginPath(); ctx.arc(ex, -24, 4.2, 0, Math.PI * 2);
+    ctx.fillStyle = '#fff3c4'; ctx.shadowColor = '#ffb35c'; ctx.shadowBlur = 10; ctx.fill(); ctx.shadowBlur = 0;
+  }
+  // Crown flame grows with level.
+  const fl = (0.8 + level * 0.28) * (1 + Math.sin(t * 12) * 0.15);
+  ctx.beginPath(); ctx.ellipse(0, -48, 6 * fl, 12 * fl, 0, 0, Math.PI * 2);
+  ctx.fillStyle = '#fff3c4'; ctx.shadowColor = '#ff7a33'; ctx.shadowBlur = 18; ctx.fill(); ctx.shadowBlur = 0;
+  ctx.restore();
+}
+
 function eye(ctx, x, y, r, color) {
   ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2);
   ctx.fillStyle = color; ctx.shadowColor = color; ctx.shadowBlur = 14; ctx.fill(); ctx.shadowBlur = 0;
@@ -512,11 +559,12 @@ export function drawCard(ctx, inst, x, y, w, h, opts = {}) {
   // hand pop in a screenshot; hover/selection glow stronger still.
   if (hover || selected) { ctx.shadowColor = selected ? '#ffd97a' : 'rgba(255,180,90,0.85)'; ctx.shadowBlur = 28; }
   else if (s.rarity === 'rare') { ctx.shadowColor = 'rgba(255,205,90,0.9)'; ctx.shadowBlur = 20; }
+  else if (s.rarity === 'curse') { ctx.shadowColor = 'rgba(229,72,77,0.85)'; ctx.shadowBlur = 18; }
   else if (s.rarity === 'uncommon') { ctx.shadowColor = 'rgba(122,184,232,0.65)'; ctx.shadowBlur = 13; }
   const g = ctx.createLinearGradient(0, 0, 0, h);
   g.addColorStop(0, s.hue); g.addColorStop(0.42, '#2e2036'); g.addColorStop(1, '#1c1426');
   rr(ctx, 0, 0, w, h, 14); ctx.fillStyle = g; ctx.fill(); ctx.shadowBlur = 0;
-  ctx.strokeStyle = selected ? '#ffd97a' : s.rarity === 'rare' ? '#ffd97a' : s.rarity === 'uncommon' ? '#7ab8e8' : 'rgba(243,223,186,0.75)';
+  ctx.strokeStyle = selected ? '#ffd97a' : s.rarity === 'rare' ? '#ffd97a' : s.rarity === 'curse' ? '#e5484d' : s.rarity === 'uncommon' ? '#7ab8e8' : 'rgba(243,223,186,0.75)';
   ctx.lineWidth = selected ? 4 : 2.5; ctx.stroke();
   rr(ctx, 6, 6, w - 12, h - 12, 10);
   ctx.strokeStyle = 'rgba(255,233,189,0.28)'; ctx.lineWidth = 1.5; ctx.stroke();
@@ -555,7 +603,9 @@ export function drawCard(ctx, inst, x, y, w, h, opts = {}) {
   text(ctx, `${s.type} · ${s.rarity}`, w / 2, typeY + 11, 12.5,
        s.rarity === 'rare' ? '#ffd97a' : s.rarity === 'uncommon' ? '#a8d4f5' : COLORS.dim, 'center', '700');
   // v3 keyword badge so Poison/Stun/Execute read at screenshot scale.
-  const keyword = s.poison ? ['☣ POISON', '#7be86a'] : s.stun ? ['💫 STUN', '#b8a7ff']
+  const keyword = s.rarity === 'curse' ? ['☠ CURSE', '#ff8a7a']
+    : s.mothStrike ? ['🦋 FAMILIAR', '#ffb35c'] : s.blessingEnergy ? ['✦ BLESSING', '#c9a7ff']
+    : s.poison ? ['☣ POISON', '#7be86a'] : s.stun ? ['💫 STUN', '#b8a7ff']
     : s.execute ? ['🌙 EXECUTE', '#a8b8ff'] : s.burn ? ['🔥 BURN', '#ff9a3d'] : null;
   if (keyword) {
     rr(ctx, w - 82, 38, 70, 20, 9); ctx.fillStyle = 'rgba(10,6,14,0.78)'; ctx.fill();
@@ -573,7 +623,7 @@ export function drawCard(ctx, inst, x, y, w, h, opts = {}) {
   ctx.beginPath(); ctx.arc(21, 20, 16, 0, Math.PI * 2);
   ctx.fillStyle = playable ? orb : '#5a4d63'; ctx.fill();
   ctx.strokeStyle = '#ffe9bd'; ctx.lineWidth = 2.5; ctx.stroke();
-  text(ctx, String(s.cost), 21, 21, 19, '#2b1608', 'center', '800');
+  text(ctx, s.unplayable ? '✕' : String(s.cost), 21, 21, 19, '#2b1608', 'center', '800');
   if (dim || !playable) { rr(ctx, 0, 0, w, h, 14); ctx.fillStyle = 'rgba(10,6,16,0.45)'; ctx.fill(); }
   ctx.restore();
 }

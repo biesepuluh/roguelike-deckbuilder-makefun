@@ -56,5 +56,9 @@ export const sfx = {
   // v4: potion glug, Dawn Nova surge, fusion forge clang.
   potion: () => { tone(420, 0.16, 'sine', 0.12, 840); tone(840, 0.2, 'sine', 0.1, 1260, 0.09); noise(0.2, 0.06, 0, 1200); },
   surge: () => { [392, 587, 880, 1175, 1568].forEach((f, i) => tone(f, 0.42, 'triangle', 0.16, null, i * 0.07)); noise(0.5, 0.2, 0.1, 420); },
-  fusion: () => { tone(196, 0.4, 'square', 0.1, 98); tone(1568, 0.5, 'sine', 0.12, null, 0.08); noise(0.3, 0.14, 0, 2600); }
+  fusion: () => { tone(196, 0.4, 'square', 0.1, 98); tone(1568, 0.5, 'sine', 0.12, null, 0.08); noise(0.3, 0.14, 0, 2600); },
+  // v5: Ember Moth flutter-strike, shrine blessing chime, curse toll.
+  moth: () => { tone(880, 0.14, 'triangle', 0.12, 1320); noise(0.16, 0.08, 0, 3000); },
+  shrine: () => { [659, 880, 1175].forEach((f, i) => tone(f, 0.4, 'sine', 0.13, null, i * 0.1)); },
+  curse: () => { tone(196, 0.5, 'sine', 0.16, 147); tone(98, 0.6, 'triangle', 0.12, null, 0.08); }
 };

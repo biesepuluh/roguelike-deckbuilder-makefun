@@ -1,6 +1,8 @@
-// Card and relic definitions (v4: 32 cards, 18 relics, 5 potions). Effects are data, executed by
-// the combat engine in main.js: dmg / block / burn / poison / stun / draw / energy /
-// heal / vuln / weak / strength / hits / aoe / exhaust / execute (bonus vs <50% HP).
+// Card and relic definitions (v5: 36 cards incl. 2 curses, 20 relics, 5 potions,
+// Ember Moth familiar, shrine Blessings & Curses, run Mutators). Effects are data,
+// executed by the combat engine in main.js: dmg / block / burn / poison / stun /
+// draw / energy / heal / vuln / weak / strength / hits / aoe / exhaust / execute
+// (bonus vs <50% HP) / mothStrike / blessingEnergy / unplayable / loseGold.
 // `up` is the numeric bonus applied to dmg/block/burn/heal when the card is upgraded (+).
 export const CARDS = {
   strike:      { name: 'Ember Strike',   cost: 1, type: 'Attack', rarity: 'starter', target: 'enemy', icon: '⚔', hue: '#c94f30', dmg: 6, up: 3 },
@@ -36,8 +38,55 @@ export const CARDS = {
   dawnblade:   { name: 'Dawnblade',      cost: 2, type: 'Attack', rarity: 'uncommon', target: 'enemy', icon: '🌅', hue: '#bf6a2d', dmg: 9, heal: 4, up: 3 },
   gravebell:   { name: 'Gravebell Toll', cost: 1, type: 'Spell',  rarity: 'uncommon', target: 'enemy', icon: '🔔', hue: '#5f4a8f', dmg: 7, vuln: 1, weak: 2, up: 3 },
   starfall:    { name: 'Starfall Hour',  cost: 2, type: 'Attack', rarity: 'rare',     target: 'all',   icon: '🌠', hue: '#4a5fbf', dmg: 7, draw: 1, aoe: true, up: 3 },
-  ironroot:    { name: 'Ironroot Aegis', cost: 1, type: 'Power',  rarity: 'common',   target: 'self',  icon: '🌳', hue: '#4d7a4d', block: 9, strength: 1, exhaust: true, up: 4 }
+  ironroot:    { name: 'Ironroot Aegis', cost: 1, type: 'Power',  rarity: 'common',   target: 'self',  icon: '🌳', hue: '#4d7a4d', block: 9, strength: 1, exhaust: true, up: 4 },
+  // --- v5: familiar / blessing synergy --------------------------------------
+  mothfire:    { name: 'Mothfire',       cost: 1, type: 'Attack', rarity: 'uncommon', target: 'enemy', icon: '🦋', hue: '#d97a2d', dmg: 6, mothStrike: true, up: 3 },
+  blessedbell: { name: 'Blessed Bell',   cost: 1, type: 'Skill',  rarity: 'uncommon', target: 'self',  icon: '✦', hue: '#8a6adf', block: 8, blessingEnergy: true, up: 3 },
+  // --- v5 CURSES: the price of a shrine Blessing. Never in reward/shop pools;
+  // they only enter the deck when you accept a Blessing at a Shrine node.
+  crackedhour: { name: 'Cracked Hour',   cost: 0, type: 'Curse',  rarity: 'curse',    target: 'self',  icon: '☠', hue: '#3a2438', unplayable: true, up: 0,
+                 text: 'Unplayable. Lose 2 HP at end of turn.' },
+  heavytoll:   { name: 'Heavy Toll',     cost: 1, type: 'Curse',  rarity: 'curse',    target: 'self',  icon: '⏳', hue: '#33283f', loseGold: 5, exhaust: true, up: 0,
+                 text: 'Lose 5 gold. Exhaust.' }
 };
+
+// v5 EMBER MOTH familiar: strikes the front enemy at end of your turn.
+// Upgrade Lv1→2→3 at the shop (or rest) for gold; Moth Lantern relic adds +2 dmg.
+export const FAMILIAR = {
+  name: 'Ember Moth', icon: '🦋',
+  levels: [null,
+    { dmg: 4, burn: 1, upgradeCost: 70 },
+    { dmg: 6, burn: 2, upgradeCost: 110 },
+    { dmg: 9, burn: 3, upgradeCost: 0 }]
+};
+
+// v5 BLESSINGS: permanent run-long gifts from Shrine nodes — each one shuffles
+// a Curse card into your deck as its price.
+export const BLESSINGS = {
+  firstfree:  { name: 'First Light',   icon: '✦', short: 'First card free',    text: 'The first card you play each turn costs 0.' },
+  dawnenergy: { name: 'Dawn Tithe',    icon: '☀', short: '+1 Energy turn 1',   text: '+1 Energy on turn 1 of each fight.' },
+  comboheal:  { name: 'Warm Chain',    icon: '⚡', short: 'Combo Burst heals 3', text: 'Combo Burst also heals you 3 HP.' },
+  emberheart: { name: 'Ember Heart',   icon: '🔥', short: 'Burn cards +1 Burn', text: 'Your cards apply +1 extra Burn.' },
+  thickcloak: { name: 'Thick Cloak',   icon: '🛡', short: 'Start fights +6 Block', text: 'Start each fight with 6 extra Block.' },
+  greedybell: { name: 'Greedy Bell',   icon: '🪙', short: '+25% gold',          text: 'Enemies drop +25% gold.' }
+};
+export const BLESSING_POOL = Object.keys(BLESSINGS);
+export const CURSE_POOL = ['crackedhour', 'heavytoll'];
+
+// v5 RUN MUTATORS: pick 1 of 3 before the climb; it bends the whole run.
+export const MUTATORS = {
+  glass:     { name: 'Glass Tower', icon: '◆', short: '+50% dmg dealt & taken',
+               text: '+50% damage dealt AND taken. Kill fast or shatter.' },
+  richvein:  { name: 'Rich Vein',   icon: '🪙', short: '+60% gold, elite +potion',
+               text: '+60% gold from fights. Elites drop an extra potion.' },
+  frostbite: { name: 'Frostbite',   icon: '❄', short: 'Foes start Weak, heal −30%',
+               text: 'Enemies start Weak 2. Your healing is 30% weaker.' },
+  mothswarm: { name: 'Moth Swarm',  icon: '🦋', short: 'Moth +3 dmg, foes +15% HP',
+               text: 'Ember Moth deals +3 damage. Enemies have +15% HP.' },
+  thincurse: { name: 'Thin Hours',  icon: '⏳', short: 'Draw +1, start −10 HP',
+               text: 'Draw +1 card each turn. Start the run at −10 HP.' }
+};
+export const MUTATOR_POOL = Object.keys(MUTATORS);
 
 // v4 POTIONS: single-use belt items (keys Z / X / C / V), usable only in combat.
 // They do not cost Energy and do not break the combo chain — pure panic buttons.
@@ -51,7 +100,8 @@ export const POTIONS = {
 export const POTION_POOL = Object.keys(POTIONS);
 
 export const STARTER_DECK = ['strike', 'strike', 'strike', 'strike', 'guard', 'guard', 'guard', 'guard', 'kindle', 'flare'];
-export const REWARD_POOL = Object.keys(CARDS).filter(id => CARDS[id].rarity !== 'starter');
+export const REWARD_POOL = Object.keys(CARDS).filter(id =>
+  CARDS[id].rarity !== 'starter' && CARDS[id].rarity !== 'curse');
 export const rarityWeight = (id) => ({ common: 10, uncommon: 5, rare: 2 }[CARDS[id].rarity] || 1);
 
 // Effective numbers for a card instance {id, up}.
@@ -72,7 +122,9 @@ export function cardStats(inst) {
 }
 
 export function cardText(inst) {
-  const s = cardStats(inst); const parts = [];
+  const s = cardStats(inst);
+  if (s.text) return s.text; // curses carry their exact rules text
+  const parts = [];
   if (s.dmg) parts.push(`Deal ${s.dmg} damage${s.hits ? ` ${s.hits} times` : ''}${s.aoe ? ' to ALL enemies' : ''}.`);
   if (s.burnBonus) parts.push(`+${s.burnBonus} per Burn on target.`);
   if (s.execute) parts.push(`+${s.execute} if target below half HP.`);
@@ -86,6 +138,8 @@ export function cardText(inst) {
   if (s.weak) parts.push(`Apply ${s.weak} Weak.`);
   if (s.draw) parts.push(`Draw ${s.draw} card${s.draw > 1 ? 's' : ''}.`);
   if (s.energy) parts.push(`Gain ${s.energy} Energy.`);
+  if (s.mothStrike) parts.push('Your Ember Moth strikes this enemy now.');
+  if (s.blessingEnergy) parts.push('Gain 1 Energy if you have a Blessing.');
   if (s.exhaust) parts.push('Exhaust.');
   return parts.join(' ');
 }
@@ -110,6 +164,9 @@ export const RELICS = {
   dawnmantle: { name: 'Dawn Mantle',    icon: '🧣', text: 'Keep half your Block between turns.' },
   // --- v4 relics -------------------------------------------------------------
   surgelantern:{ name: 'Surge Lantern', icon: '☀', text: 'Lantern Surge charges 50% faster.' },
-  satchel:    { name: 'Alchemist Satchel', icon: '🎒', text: '+1 potion slot. Gain a potion now.' }
+  satchel:    { name: 'Alchemist Satchel', icon: '🎒', text: '+1 potion slot. Gain a potion now.' },
+  // --- v5 relics: familiar + shrine synergy ----------------------------------
+  mothlantern:{ name: 'Moth Lantern',   icon: '🦋', text: 'Ember Moth familiar deals +2 damage.' },
+  shrinebell: { name: 'Shrine Bell',    icon: '✦', text: 'Taking a shrine Blessing also heals 8 HP.' }
 };
 export const RELIC_POOL = Object.keys(RELICS);

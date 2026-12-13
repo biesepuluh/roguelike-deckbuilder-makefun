@@ -1,5 +1,6 @@
 // Branching tower map: 10 floors of choices, then the boss at the summit.
-// Node types: battle, elite, rest, shop, treasure, event, boss.
+// Node types: battle, elite, rest, shop, treasure, event, shrine (v5: trade a
+// Curse card for a permanent Blessing), boss.
 export const NODE_INFO = {
   battle:   { icon: '⚔', label: 'Battle',   color: '#e5484d' },
   elite:    { icon: '💀', label: 'Elite',    color: '#ff5a2d' },
@@ -7,6 +8,7 @@ export const NODE_INFO = {
   shop:     { icon: '🛒', label: 'Shop',     color: '#f2b64f' },
   treasure: { icon: '🎁', label: 'Treasure', color: '#ffd97a' },
   event:    { icon: '❓', label: 'Event',    color: '#9b7bff' },
+  shrine:   { icon: '✦', label: 'Shrine',   color: '#c9a7ff' },
   boss:     { icon: '👑', label: 'BOSS',     color: '#ff2d55' }
 };
 
@@ -20,13 +22,13 @@ export function generateMap(rng) {
     for (let i = 0; i < count; i++) {
       let type = 'battle';
       if (f === 0) type = 'battle';
-      else if (f === 4) type = rng.pick(['treasure', 'rest', 'shop']);
+      else if (f === 4) type = rng.pick(['treasure', 'rest', 'shop', 'shrine']);
       else if (f === 8) type = rng.pick(['rest', 'shop', 'elite']);
       else if (f === 9) type = rng.pick(['rest', 'elite', 'battle']);
       else {
         const r = rng.next();
-        type = r < 0.42 ? 'battle' : r < 0.55 ? 'elite' : r < 0.67 ? 'event'
-             : r < 0.79 ? 'rest' : r < 0.90 ? 'shop' : 'treasure';
+        type = r < 0.40 ? 'battle' : r < 0.52 ? 'elite' : r < 0.62 ? 'event'
+             : r < 0.73 ? 'rest' : r < 0.84 ? 'shop' : r < 0.93 ? 'shrine' : 'treasure';
       }
       // Guarantee at least one rest and one shop somewhere in the middle floors.
       nodes.push({ id: `${f}-${i}`, floor: f, lane: i, type, next: [], done: false });
@@ -37,6 +39,8 @@ export function generateMap(rng) {
   floors[5][0].type = 'rest';
   floors[6][floors[6].length - 1].type = 'shop';
   floors[3][0].type = 'treasure';
+  // v5: every tower offers at least one Shrine (Blessing-for-a-Curse trade).
+  floors[7][0].type = 'shrine';
 
   const boss = { id: 'boss', floor: FLOORS, lane: 0, type: 'boss', next: [], done: false };
   // Edges: each node links to the 1-2 nearest lanes on the next floor; then repair
