@@ -406,17 +406,36 @@ export function drawEnemy(ctx, e, x, y, t) {
     text(ctx, '✦', 0, 18, 36, accent, 'center', '700');
   }
 
-  // Burning aura
+  // Burning aura (flame size counter-scaled so the huge boss isn't a fireball)
   if (e.burn > 0) {
+    const fs = 1 / Math.max(1, s * 0.8);
     for (let i = 0; i < 9; i++) {
       const fx = Math.sin(i * 2.4 + t * 6) * 52;
       const fy = 62 - ((t * 90 + i * 37) % 130);
-      ctx.globalAlpha = 0.75;
-      ctx.beginPath(); ctx.ellipse(fx, fy, 8, 15, 0, 0, Math.PI * 2);
+      ctx.globalAlpha = 0.7;
+      ctx.beginPath(); ctx.ellipse(fx, fy, 8 * fs, 15 * fs, 0, 0, Math.PI * 2);
       ctx.fillStyle = i % 2 ? '#ff7a33' : '#ffc857';
       ctx.shadowColor = '#ff7a33'; ctx.shadowBlur = 14; ctx.fill(); ctx.shadowBlur = 0;
     }
     ctx.globalAlpha = 1;
+  }
+  // v3 poison bubbles + stun stars orbiting the head.
+  if ((e.poison || 0) > 0) {
+    const ps = 1 / Math.max(1, s * 0.85);
+    for (let i = 0; i < 8; i++) {
+      const bx = Math.sin(i * 2.9 + t * 2) * 58;
+      const by = 66 - ((t * 55 + i * 31) % 120);
+      ctx.globalAlpha = 0.75;
+      ctx.beginPath(); ctx.arc(bx, by, (4 + (i % 3) * 1.6) * ps, 0, Math.PI * 2);
+      ctx.fillStyle = '#7be86a'; ctx.shadowColor = '#4dcc3a'; ctx.shadowBlur = 12; ctx.fill(); ctx.shadowBlur = 0;
+    }
+    ctx.globalAlpha = 1;
+  }
+  if ((e.stun || 0) > 0) {
+    for (let i = 0; i < 3; i++) {
+      const a = t * 3.2 + i * 2.09;
+      text(ctx, '✦', Math.cos(a) * 52, -104 + Math.sin(a) * 12, 26, '#d9ccff', 'center', '700');
+    }
   }
   ctx.restore();
 }
@@ -425,8 +444,10 @@ export function drawEnemy(ctx, e, x, y, t) {
 export function drawEnemyPlate(ctx, e, x, y, targeted) {
   const s = e.def.scale;
   const intent = e.intent;
-  const label = INTENT_LABEL[intent.k](intent.amt + (intent.k === 'atk' || intent.k === 'big' ? e.strength : 0));
-  const danger = intent.k === 'big';
+  const stunned = (e.stun || 0) > 0;
+  const label = stunned ? '💫 STUNNED — skips move!'
+    : INTENT_LABEL[intent.k](intent.amt + (intent.k === 'atk' || intent.k === 'big' ? e.strength : 0));
+  const danger = intent.k === 'big' && !stunned;
   ctx.font = "700 19px Georgia, serif";
   const w = Math.max(132, ctx.measureText(label).width + 34);
   // Clamp the plate below the banner strip (banner occupies y 62..104): for the
@@ -436,7 +457,7 @@ export function drawEnemyPlate(ctx, e, x, y, targeted) {
   const plateY = y + Math.min(128 * s, 130); // capped so elites/boss plates stay above the hand
   // Intent colour = danger at a glance: heavy red, attack orange, block blue,
   // buff gold, debuff purple.
-  const intentStyle = {
+  const intentStyle = stunned ? ['rgba(40,30,80,0.96)', '#b8a7ff', '#ece5ff'] : {
     big:    ['rgba(96,14,20,0.96)', '#ff5a4d', '#ffd9d4'],
     atk:    ['rgba(84,38,12,0.95)', '#ff9a3d', '#ffe3c4'],
     block:  ['rgba(16,38,64,0.95)', '#7ab8e8', '#d6ecff'],
@@ -457,17 +478,21 @@ export function drawEnemyPlate(ctx, e, x, y, targeted) {
   bar(ctx, x - bw / 2, plateY + 19, bw, 22, e.hp / e.maxHp,
       e.hp / e.maxHp < 0.3 ? '#e5484d' : '#d94f30', `♥ ${Math.max(0, e.hp)} / ${e.maxHp}`);
   const chips = [];
+  if (e.affix) chips.push([e.affix.label, '#ffc857']);
   if (e.block > 0) chips.push([`🛡 ${e.block}`, '#7ab8e8']);
   if (e.burn > 0) chips.push([`🔥 Burn ${e.burn}`, '#ff9a3d']);
+  if ((e.poison || 0) > 0) chips.push([`☣ Poison ${e.poison}`, '#7be86a']);
+  if ((e.stun || 0) > 0) chips.push([`💫 Stun ${e.stun}`, '#b8a7ff']);
   if (e.vuln > 0) chips.push([`💔 Vuln ${e.vuln}`, '#ff8ac2']);
   if (e.weak > 0) chips.push([`🌀 Weak ${e.weak}`, '#9b7bff']);
   if (e.strength > 0) chips.push([`💪 Str +${e.strength}`, '#ffd97a']);
-  let chipX = x - chips.length * 52;
-  for (const [label2, color] of chips) {
-    panel(ctx, chipX, plateY + 46, 98, 26, 'rgba(16,10,20,0.88)', color);
-    text(ctx, label2, chipX + 49, plateY + 60, 14, color, 'center', '700');
-    chipX += 104;
-  }
+  // Two rows max so a fully-stacked boss never hides the hand below.
+  chips.slice(0, 8).forEach(([label2, color], i) => {
+    const row = Math.floor(i / 4), col = i % 4, inRow = Math.min(4, chips.length - row * 4);
+    const chipX = x - inRow * 52 + col * 104;
+    panel(ctx, chipX, plateY + 46 + row * 30, 98, 26, 'rgba(16,10,20,0.9)', color);
+    text(ctx, label2, chipX + 49, plateY + 60 + row * 30, 13.5, color, 'center', '700');
+  });
 }
 
 // ---------------------------------------------------------------- cards
@@ -521,6 +546,14 @@ export function drawCard(ctx, inst, x, y, w, h, opts = {}) {
   rr(ctx, 14, typeY, w - 28, 21, 10); ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.fill();
   text(ctx, `${s.type} · ${s.rarity}`, w / 2, typeY + 11, 12.5,
        s.rarity === 'rare' ? '#ffd97a' : s.rarity === 'uncommon' ? '#a8d4f5' : COLORS.dim, 'center', '700');
+  // v3 keyword badge so Poison/Stun/Execute read at screenshot scale.
+  const keyword = s.poison ? ['☣ POISON', '#7be86a'] : s.stun ? ['💫 STUN', '#b8a7ff']
+    : s.execute ? ['🌙 EXECUTE', '#a8b8ff'] : s.burn ? ['🔥 BURN', '#ff9a3d'] : null;
+  if (keyword) {
+    rr(ctx, w - 82, 38, 70, 20, 9); ctx.fillStyle = 'rgba(10,6,14,0.78)'; ctx.fill();
+    ctx.strokeStyle = keyword[1]; ctx.lineWidth = 1.5; ctx.stroke();
+    text(ctx, keyword[0], w - 47, 49, 11, keyword[1], 'center', '800');
+  }
   // Rules text
   ctx.font = `600 ${Math.max(13, w * 0.09)}px Georgia, serif`;
   const lines = wrapText(ctx, cardText(inst), w - 26);
@@ -548,6 +581,10 @@ export function drawHud(ctx, st) {
   text(ctx, `🪙 ${st.gold} gold`, 380, 28, 18, COLORS.gold, 'left', '700');
   text(ctx, `🗼 Floor ${Math.min(st.floor + 1, 11)} / 11`, 520, 28, 18, COLORS.parchment, 'left', '700');
   text(ctx, `🂠 Deck ${st.deck.length}`, 700, 28, 18, COLORS.parchment, 'left', '700');
+  if (st.ascension > 0) {
+    panel(ctx, 812, 12, 128, 30, 'rgba(80,18,28,0.92)', '#ff5a4d');
+    text(ctx, `🔥 ASCENSION ${st.ascension}`, 876, 28, 14.5, '#ffd9d4', 'center', '800');
+  }
   text(ctx, `Seed ${st.seed}`, 1062, 28, 15, COLORS.dim, 'right', '600');
   text(ctx, st.muted ? '🔇 M' : '🔊 M', 1236, 28, 16, COLORS.dim, 'right', '600');
   // Relic bar
@@ -559,7 +596,71 @@ export function drawHud(ctx, st) {
       text(ctx, r.icon, rx + 22, 85, 22, '#fff', 'center', '400');
       rx += 50;
     }
-    text(ctx, st.relics.map(id => RELICS[id].name).join(' · '), 16, 122, 13, 'rgba(243,223,186,0.85)', 'left', '600');
+    if (!st.hideRelicNames) {
+      // Wrap names to the left column so they never run under panels/boards.
+      const names = st.relics.map(id => RELICS[id].name);
+      const lines = []; let line = '';
+      ctx.font = "600 12.5px Georgia, serif";
+      for (const n of names) {
+        const trial = line ? `${line} · ${n}` : n;
+        if (ctx.measureText(trial).width > 248 && line) { lines.push(line); line = n; } else line = trial;
+      }
+      if (line) lines.push(line);
+      lines.slice(0, 3).forEach((l, i) =>
+        text(ctx, l, 16, 122 + i * 17, 12.5, 'rgba(243,223,186,0.85)', 'left', '600'));
+    }
+  }
+}
+
+// v3 attack effects: slash arcs, fireballs and shock rings, aged by the main loop.
+export function drawEffects(ctx, effects) {
+  for (const fx of effects || []) {
+    const p = fx.age / fx.life;
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, 1 - p);
+    if (fx.kind === 'slash') {
+      ctx.translate(fx.x, fx.y); ctx.rotate(fx.angle || -0.7);
+      ctx.strokeStyle = fx.color; ctx.lineCap = 'round';
+      ctx.shadowColor = fx.color; ctx.shadowBlur = 18;
+      for (let i = -1; i <= 1; i++) {
+        ctx.lineWidth = i === 0 ? 11 : 6;
+        ctx.beginPath();
+        ctx.arc(0, i * 26, 92 - p * 18, -0.85 + p * 0.7, 0.55 + p * 0.7);
+        ctx.stroke();
+      }
+    } else if (fx.kind === 'fireball') {
+      const x = fx.x + (fx.tx - fx.x) * p, y = fx.y + (fx.ty - fx.y) * p - Math.sin(p * Math.PI) * 70;
+      const g = ctx.createRadialGradient(x, y, 2, x, y, 34);
+      g.addColorStop(0, '#fff3c4'); g.addColorStop(0.45, fx.color); g.addColorStop(1, 'rgba(255,90,45,0)');
+      ctx.fillStyle = g; ctx.shadowColor = fx.color; ctx.shadowBlur = 26;
+      ctx.beginPath(); ctx.arc(x, y, 30, 0, Math.PI * 2); ctx.fill();
+    } else if (fx.kind === 'ring') {
+      ctx.strokeStyle = fx.color; ctx.lineWidth = 6 - p * 4;
+      ctx.shadowColor = fx.color; ctx.shadowBlur = 16;
+      ctx.beginPath(); ctx.ellipse(fx.x, fx.y, 30 + p * 150, 18 + p * 90, 0, 0, Math.PI * 2); ctx.stroke();
+    } else if (fx.kind === 'beam') {
+      ctx.strokeStyle = fx.color; ctx.lineWidth = 9 - p * 6; ctx.lineCap = 'round';
+      ctx.shadowColor = fx.color; ctx.shadowBlur = 20;
+      ctx.beginPath(); ctx.moveTo(fx.x, fx.y); ctx.lineTo(fx.tx, fx.ty); ctx.stroke();
+      ctx.strokeStyle = '#fff3d6'; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.moveTo(fx.x, fx.y); ctx.lineTo(fx.tx, fx.ty); ctx.stroke();
+    }
+    ctx.restore();
+  }
+  ctx.globalAlpha = 1;
+}
+
+// v3 combo meter: cards played this turn; every 3rd triggers a COMBO BURST.
+export function drawComboMeter(ctx, combo, x = 640, y = 470) {
+  if (!combo) return;
+  const pips = combo % 3 === 0 ? 3 : combo % 3;
+  panel(ctx, x - 118, y - 24, 236, 48, 'rgba(52,16,28,0.94)', '#ff8ac2');
+  text(ctx, `⚡ COMBO ×${combo}`, x - 28, y + 1, 21, '#ffd9ec', 'center', '800');
+  for (let i = 0; i < 3; i++) {
+    ctx.beginPath(); ctx.arc(x + 62 + i * 24, y, 8, 0, Math.PI * 2);
+    ctx.fillStyle = i < pips ? '#ff5a9d' : 'rgba(255,138,194,0.25)';
+    ctx.shadowColor = '#ff5a9d'; ctx.shadowBlur = i < pips ? 12 : 0; ctx.fill(); ctx.shadowBlur = 0;
+    ctx.strokeStyle = '#ffd9ec'; ctx.lineWidth = 1.5; ctx.stroke();
   }
 }
 

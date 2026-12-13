@@ -16,6 +16,11 @@ export const ENEMIES = {
                pattern: [{ k: 'atk', amt: 6 }, { k: 'atk', amt: 6 }, { k: 'buff', amt: 2 }] },
   acolyte:   { name: 'Ash Acolyte',     shape: 'acolyte', hp: [32, 40], gold: [16, 24], scale: 1.0, body: '#6a2f2f', accent: '#ff7a33',
                pattern: [{ k: 'buff', amt: 2 }, { k: 'atk', amt: 10 }, { k: 'debuff', amt: 1 }, { k: 'atk', amt: 10 }] },
+  // --- v3 enemies -------------------------------------------------------------
+  candlegolem:{ name: 'Candle Golem',   shape: 'golem',   hp: [48, 58], gold: [20, 30], scale: 1.12, body: '#8a6a4a', accent: '#ffd97a',
+               pattern: [{ k: 'block', amt: 12 }, { k: 'atk', amt: 11 }, { k: 'big', amt: 17 }] },
+  mirrorwraith:{ name: 'Mirror Wraith', shape: 'wisp',    hp: [30, 38], gold: [18, 28], scale: 1.0, body: '#5f4a8f', accent: '#d9b8ff',
+               pattern: [{ k: 'debuff', amt: 1 }, { k: 'atk', amt: 8 }, { k: 'buff', amt: 2 }, { k: 'atk', amt: 11 }] },
   // Elites: bigger, meaner, drop a relic.
   golem:     { name: 'ELITE · Gear Golem', shape: 'golem', hp: [78, 88], gold: [45, 60], scale: 1.35, body: '#6a5636', accent: '#ffc857', elite: true,
                pattern: [{ k: 'atk', amt: 12 }, { k: 'block', amt: 16 }, { k: 'big', amt: 22 }, { k: 'buff', amt: 2 }] },
@@ -26,6 +31,14 @@ export const ENEMIES = {
                pattern: [{ k: 'atk', amt: 12 }, { k: 'debuff', amt: 1 }, { k: 'big', amt: 22 }, { k: 'block', amt: 18 }],
                phase2:  [{ k: 'big', amt: 25 }, { k: 'atk', amt: 14 }, { k: 'buff', amt: 2 }, { k: 'atk', amt: 14 }] }
 };
+
+// v3: elite affixes — one random modifier per elite, shown on its plate.
+export const ELITE_AFFIXES = [
+  { id: 'armored', label: '🛡 ARMORED', text: 'starts with 18 Block' },
+  { id: 'enraged', label: '💢 ENRAGED', text: '+2 Strength' },
+  { id: 'thorny',  label: '🌵 THORNY',  text: 'reflects 2 damage' },
+  { id: 'gilded',  label: '🪙 GILDED',  text: 'drops double gold' }
+];
 
 export const INTENT_LABEL = {
   atk: (amt) => `⚔ Attack ${amt}`,

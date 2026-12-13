@@ -47,5 +47,10 @@ export const sfx = {
   hurt: () => { tone(220, 0.2, 'sawtooth', 0.14, 110); noise(0.14, 0.14, 0, 600); },
   win: () => [523, 659, 784, 1047].forEach((f, i) => tone(f, 0.3, 'triangle', 0.14, null, i * 0.13)),
   lose: () => [392, 330, 262, 196].forEach((f, i) => tone(f, 0.36, 'triangle', 0.13, null, i * 0.16)),
-  relic: () => { tone(784, 0.2, 'sine', 0.12); tone(1175, 0.32, 'sine', 0.12, null, 0.11); }
+  relic: () => { tone(784, 0.2, 'sine', 0.12); tone(1175, 0.32, 'sine', 0.12, null, 0.11); },
+  // v3
+  combo: (n = 3) => { tone(660 + n * 90, 0.16, 'triangle', 0.16, 990 + n * 120); noise(0.18, 0.12, 0, 2600); },
+  poison: () => { tone(300, 0.3, 'sine', 0.1, 140); noise(0.25, 0.07, 0, 500); },
+  stun: () => { tone(1400, 0.22, 'square', 0.07, 500); tone(2100, 0.3, 'sine', 0.08, 900, 0.05); },
+  slash: () => noise(0.14, 0.16, 0, 3200)
 };

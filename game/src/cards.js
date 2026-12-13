@@ -1,5 +1,6 @@
-// Card and relic definitions. Effects are data, executed by the combat engine in main.js:
-// dmg / block / burn / draw / energy / heal / vuln / weak / strength / hits / aoe / exhaust.
+// Card and relic definitions (v3: 28 cards, 16 relics). Effects are data, executed by
+// the combat engine in main.js: dmg / block / burn / poison / stun / draw / energy /
+// heal / vuln / weak / strength / hits / aoe / exhaust / execute (bonus vs <50% HP).
 // `up` is the numeric bonus applied to dmg/block/burn/heal when the card is upgraded (+).
 export const CARDS = {
   strike:      { name: 'Ember Strike',   cost: 1, type: 'Attack', rarity: 'starter', target: 'enemy', icon: '⚔', hue: '#c94f30', dmg: 6, up: 3 },
@@ -23,7 +24,14 @@ export const CARDS = {
   inferno:     { name: 'Inferno',        cost: 3, type: 'Spell',  rarity: 'rare',    target: 'enemy', icon: '🌋', hue: '#b52f1f', dmg: 18, burn: 5, up: 6 },
   supernova:   { name: 'Supernova',      cost: 3, type: 'Spell',  rarity: 'rare',    target: 'all',   icon: '✸', hue: '#d94f2d', dmg: 12, burn: 4, aoe: true, exhaust: true, up: 4 },
   timestop:    { name: 'Stolen Hour',    cost: 2, type: 'Spell',  rarity: 'rare',    target: 'self',  icon: '⏳', hue: '#6a5fbf', draw: 3, energy: 2, exhaust: true, up: 0 },
-  aegis:       { name: 'Aegis of Dawn',  cost: 2, type: 'Power',  rarity: 'rare',    target: 'self',  icon: '🌅', hue: '#bf8a2d', block: 12, strength: 1, heal: 4, exhaust: true, up: 5 }
+  aegis:       { name: 'Aegis of Dawn',  cost: 2, type: 'Power',  rarity: 'rare',    target: 'self',  icon: '🌅', hue: '#bf8a2d', block: 12, strength: 1, heal: 4, exhaust: true, up: 5 },
+  // --- v3: Poison / Stun / Combo archetypes ---------------------------------
+  venom:       { name: 'Venom Sting',    cost: 1, type: 'Attack', rarity: 'uncommon', target: 'enemy', icon: '🐍', hue: '#4d9f4d', dmg: 5, poison: 4, up: 2 },
+  toxicrain:   { name: 'Toxic Rain',     cost: 2, type: 'Spell',  rarity: 'uncommon', target: 'all',   icon: '☣', hue: '#5fbf6a', dmg: 3, poison: 3, aoe: true, up: 2 },
+  frozen:      { name: 'Frozen Minute',  cost: 1, type: 'Spell',  rarity: 'uncommon', target: 'enemy', icon: '❄', hue: '#5fa8bf', stun: 1, draw: 1, exhaust: true, up: 0 },
+  waltz:       { name: 'Ember Waltz',    cost: 0, type: 'Attack', rarity: 'common',   target: 'enemy', icon: '💃', hue: '#e56a8a', dmg: 4, draw: 1, up: 2 },
+  shatter:     { name: 'Shatter Bell',   cost: 2, type: 'Attack', rarity: 'rare',     target: 'enemy', icon: '💥', hue: '#8a6adf', dmg: 12, stun: 1, exhaust: true, up: 5 },
+  guillotine:  { name: 'Midnight Guillotine', cost: 3, type: 'Attack', rarity: 'rare', target: 'enemy', icon: '🌙', hue: '#3a4a8f', dmg: 16, execute: 14, up: 6 }
 };
 
 export const STARTER_DECK = ['strike', 'strike', 'strike', 'strike', 'guard', 'guard', 'guard', 'guard', 'kindle', 'flare'];
@@ -40,7 +48,10 @@ export function cardStats(inst) {
     burn: d.burn ? d.burn + b : 0,
     heal: d.heal ? d.heal + b : 0,
     strength: d.strength ? d.strength + (inst.up ? 1 : 0) : 0,
-    vuln: d.vuln ? d.vuln + (inst.up ? 1 : 0) : 0
+    vuln: d.vuln ? d.vuln + (inst.up ? 1 : 0) : 0,
+    poison: d.poison ? d.poison + (inst.up ? 2 : 0) : 0,
+    stun: d.stun || 0,
+    execute: d.execute ? d.execute + b : 0
   };
 }
 
@@ -48,7 +59,10 @@ export function cardText(inst) {
   const s = cardStats(inst); const parts = [];
   if (s.dmg) parts.push(`Deal ${s.dmg} damage${s.hits ? ` ${s.hits} times` : ''}${s.aoe ? ' to ALL enemies' : ''}.`);
   if (s.burnBonus) parts.push(`+${s.burnBonus} per Burn on target.`);
+  if (s.execute) parts.push(`+${s.execute} if target below half HP.`);
   if (s.burn) parts.push(`Apply ${s.burn} Burn${s.aoe ? ' to all' : ''}.`);
+  if (s.poison) parts.push(`Apply ${s.poison} Poison${s.aoe ? ' to all' : ''}.`);
+  if (s.stun) parts.push(`Stun ${s.stun}: enemy skips its move.`);
   if (s.block) parts.push(`Gain ${s.block} Block.`);
   if (s.heal) parts.push(`Heal ${s.heal} HP.`);
   if (s.strength) parts.push(`Gain ${s.strength} Strength.`);
@@ -72,6 +86,11 @@ export const RELICS = {
   thornring:  { name: 'Thorn Ring',     icon: '💍', text: 'Attackers take 3 damage back.' },
   hourglass:  { name: 'Cracked Hourglass', icon: '⏳', text: '+12 Max HP. Heal 12 now.' },
   haggle:     { name: "Haggler's Token", icon: '🪙', text: 'Shop prices are 25% cheaper.' },
-  phoenixegg: { name: 'Phoenix Egg',    icon: '🥚', text: 'Once per run, survive death at 15 HP.' }
+  phoenixegg: { name: 'Phoenix Egg',    icon: '🥚', text: 'Once per run, survive death at 15 HP.' },
+  // --- v3 relics -------------------------------------------------------------
+  venomvial:  { name: 'Venom Vial',     icon: '🧪', text: 'Your Poison applies +2 extra stacks.' },
+  combobell:  { name: 'Combo Bell',     icon: '🔔', text: 'Combo Burst deals +5 damage and heals 2.' },
+  stunlens:   { name: 'Stasis Lens',    icon: '🔮', text: 'Stunned enemies also gain 2 Vulnerable.' },
+  dawnmantle: { name: 'Dawn Mantle',    icon: '🧣', text: 'Keep half your Block between turns.' }
 };
 export const RELIC_POOL = Object.keys(RELICS);

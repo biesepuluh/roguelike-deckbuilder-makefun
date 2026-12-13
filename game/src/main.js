@@ -4,10 +4,11 @@
 // deck, collect rule-bending relics, and snuff out The Hollow Hour at the summit.
 import { W, H, COLORS, makeRng, clamp } from './config.js';
 import { CARDS, STARTER_DECK, REWARD_POOL, RELICS, RELIC_POOL, cardStats, rarityWeight } from './cards.js';
-import { ENEMIES } from './enemies.js';
+import { ENEMIES, ELITE_AFFIXES } from './enemies.js';
 import { generateMap, nodePos, NODE_INFO } from './map.js';
 import { drawBackground, drawKeeper, drawEnemy, drawEnemyPlate, drawCard, drawHud,
-         drawButton, drawFloaters, drawParticles, panel, bar, text, rr } from './render.js';
+         drawButton, drawFloaters, drawParticles, drawEffects, drawComboMeter,
+         panel, bar, text, rr } from './render.js';
 import { unlockAudio, toggleMute, isMuted, sfx } from './audio.js';
 
 const canvas = document.getElementById('game');
@@ -39,17 +40,17 @@ function burst(x, y, color, n = 16, speed = 190) {
 const hasRelic = (id) => st.relics.includes(id);
 
 // ---------------------------------------------------------------- run setup
-function newRun(seed) {
+function newRun(seed, ascension = 0) {
   const rng = makeRng(seed);
   st = {
-    screen: 'title', seed, rng, muted: isMuted(),
+    screen: 'title', seed, rng, muted: isMuted(), ascension,
     hp: 72, maxHp: 72, gold: 60, floor: 0, block: 0,
     deck: STARTER_DECK.map(id => ({ id, up: false })),
     relics: [], map: generateMap(rng), currentId: null, pendingId: null,
     combat: null, reward: null, shop: null, restCard: null, event: null, treasure: null,
-    message: '', messageT: 0, floaters: [], particles: [], keeperFlash: 0,
+    message: '', messageT: 0, floaters: [], particles: [], effects: [], shake: 0, keeperFlash: 0,
     eggUsed: false, combatSeq: 0,
-    stats: { kills: 0, cardsPlayed: 0, damageDealt: 0, floorsCleared: 0, turns: 0, goldEarned: 0 }
+    stats: { kills: 0, cardsPlayed: 0, damageDealt: 0, floorsCleared: 0, turns: 0, goldEarned: 0, bestCombo: 0 }
   };
   window.__emberfall = st;
   return st;
@@ -76,13 +77,14 @@ function heal(amount, x = 215, y = 300) {
 // ---------------------------------------------------------------- combat
 function makeEnemy(id, floor) {
   const def = ENEMIES[id];
-  const hpMul = def.boss ? 1 : 1 + floor * 0.035;
+  // v3 Ascension: +9% enemy HP and +1 attack per 2 levels, +12% gold per level.
+  const hpMul = (def.boss ? 1 : 1 + floor * 0.035) * (1 + (st.ascension || 0) * 0.09);
   const maxHp = Math.round(st.rng.int(def.hp[0], def.hp[1]) * hpMul);
-  const atkBonus = Math.floor(floor / 4);
+  const atkBonus = Math.floor(floor / 4) + Math.floor((st.ascension || 0) / 2);
   const bake = (pat) => pat.map(p => ({ ...p, amt: p.amt + ((p.k === 'atk' || p.k === 'big') ? atkBonus : 0) }));
   const pattern = bake(def.pattern);
   return {
-    id, def, hp: maxHp, maxHp, block: 0, burn: 0, vuln: 0, weak: 0, strength: 0,
+    id, def, hp: maxHp, maxHp, block: 0, burn: 0, poison: 0, stun: 0, affix: null, vuln: 0, weak: 0, strength: 0,
     pattern, phase2Pattern: def.phase2 ? bake(def.phase2) : null,
     intentIdx: 0, intent: pattern[0], phase2: false,
     phaseSeed: st.rng.range(0, 10), flash: 0, shake: 0, x: 880, y: 322
@@ -94,8 +96,8 @@ function encounterFor(node) {
   if (node.type === 'boss') return ['boss'];
   if (node.type === 'elite') return [st.rng.pick(['golem', 'widow'])];
   const early = ['gearling', 'moth', 'wisp'];
-  const mid = ['gearling', 'moth', 'wisp', 'spider', 'bell'];
-  const late = ['knight', 'acolyte', 'spider', 'bell', 'moth'];
+  const mid = ['gearling', 'moth', 'wisp', 'spider', 'bell', 'mirrorwraith'];
+  const late = ['knight', 'acolyte', 'spider', 'bell', 'moth', 'candlegolem', 'mirrorwraith'];
   const pool = f <= 1 ? early : f <= 5 ? mid : late;
   const count = f === 0 ? 1
     : f === 1 ? (st.rng.chance(0.45) ? 2 : 1)
@@ -111,6 +113,12 @@ function enemyPositions(enemies) {
 
 function startCombat(node) {
   const enemies = encounterFor(node).map(id => makeEnemy(id, node.floor));
+  // v3: elites roll a visible affix that changes how the fight plays.
+  if (node.type === 'elite') for (const e of enemies) {
+    e.affix = st.rng.pick(ELITE_AFFIXES);
+    if (e.affix.id === 'armored') e.block += 18;
+    if (e.affix.id === 'enraged') e.strength += 2;
+  }
   if (enemies.length === 3) enemies.forEach(e => e.def = { ...e.def, scale: e.def.scale * 0.86 });
   enemyPositions(enemies);
   st.block = hasRelic('ironlantern') ? 8 : 0;
@@ -118,10 +126,10 @@ function startCombat(node) {
     id: ++st.combatSeq, nodeType: node.type, enemies,
     drawPile: st.rng.shuffle(st.deck.map(c => ({ ...c }))),
     hand: [], discard: [], exhaust: [],
-    energy: 3, maxEnergy: 3, turn: 1, selected: -1, busy: false,
+    energy: 3, maxEnergy: 3, turn: 1, selected: -1, busy: false, combo: 0,
     strength: hasRelic('whetstone') ? 1 : 0, weak: 0, vuln: 0,
     banner: node.type === 'boss' ? '👑 THE HOLLOW HOUR — snuff out the final bell!'
-      : node.type === 'elite' ? `💀 ELITE — ${enemies[0].def.name.replace('ELITE · ', '')} guards a relic!`
+      : node.type === 'elite' ? `💀 ELITE ${enemies[0].affix?.label || ''} — ${enemies[0].def.name.replace('ELITE · ', '')} guards a relic!`
       : `⚔ Floor ${node.floor + 1} — ${enemies.map(e => e.def.name).join(' & ')}`,
     bannerT: 2.6
   };
@@ -152,9 +160,15 @@ function damageEnemy(e, raw, opts = {}) {
   e.flash = 0.16; e.shake = (Math.random() < 0.5 ? -1 : 1) * 7;
   st.stats.damageDealt += dealt;
   floater(e.x + (Math.random() * 50 - 25), enemyFloaterY(e, 118),
-    blocked && !dealt ? `🛡 blocked` : `-${dealt}`, opts.burn ? '#ff9a3d' : '#ffd97a', dealt >= 16 ? 40 : 31);
-  burst(e.x, e.y - 30, opts.burn ? '#ff7a33' : '#ffc857', dealt >= 14 ? 24 : 13);
+    blocked && !dealt ? `🛡 blocked` : dealt >= 20 ? `💥 -${dealt} CRIT!` : `-${dealt}`,
+    opts.poison ? '#7be86a' : opts.burn ? '#ff9a3d' : '#ffd97a', dealt >= 16 ? 42 : 31);
+  burst(e.x, e.y - 30, opts.poison ? '#7be86a' : opts.burn ? '#ff7a33' : '#ffc857', dealt >= 14 ? 26 : 13);
+  if (dealt >= 14) st.shake = Math.max(st.shake, dealt >= 22 ? 9 : 5);
   if (dealt >= 16) sfx.bigHit(); else if (dealt > 0) sfx.hit(); else sfx.block();
+  // v3 THORNY elite affix reflects card damage (not Burn/Poison ticks).
+  if (e.affix?.id === 'thorny' && dealt > 0 && !opts.trueDamage && st.hp > 0) {
+    st.hp -= 2; floater(215, 238, '🌵 -2 thorns', '#7be86a', 24);
+  }
   // Boss phase 2: the clock cracks open below half health.
   if (e.def.boss && !e.phase2 && e.hp > 0 && e.hp < e.maxHp / 2) {
     e.phase2 = true; e.strength += 3;
@@ -207,7 +221,19 @@ function playCard(handIdx, targetIdx = -1) {
   c.hand.splice(handIdx, 1);
   c.selected = -1;
   st.stats.cardsPlayed++;
+  // v3 COMBO: every card this turn builds the chain; every 3rd bursts.
+  c.combo = (c.combo || 0) + 1;
+  st.stats.bestCombo = Math.max(st.stats.bestCombo, c.combo);
   sfx.card();
+  if (target) {
+    st.effects.push({ kind: s.poison ? 'beam' : 'fireball', x: 300, y: 330, tx: target.x, ty: target.y - 30,
+      color: s.poison ? '#7be86a' : s.stun ? '#b8a7ff' : '#ff8a3d', age: 0, life: 0.42 });
+    if (s.dmg) st.effects.push({ kind: 'slash', x: target.x, y: target.y - 24, angle: -0.7 + Math.random() * 0.5,
+      color: '#ffe9bd', age: 0, life: 0.34 });
+    sfx.slash();
+  } else if (s.aoe) {
+    st.effects.push({ kind: 'ring', x: 880, y: 330, color: s.poison ? '#7be86a' : '#ff8a3d', age: 0, life: 0.5 });
+  }
   if (s.block) { st.block += s.block; floater(215, 262, `🛡 +${s.block}`, '#7ab8e8', 27); sfx.block(); }
   if (s.heal) heal(s.heal);
   if (s.strength) { c.strength += s.strength; floater(215, 262, `💪 +${s.strength} Str`, '#ffd97a', 27); }
@@ -218,17 +244,38 @@ function playCard(handIdx, targetIdx = -1) {
     if (s.dmg) {
       const hits = s.hits || 1;
       for (let h = 0; h < hits && e.hp > 0; h++) {
-        let raw = s.dmg + c.strength + (s.burnBonus ? s.burnBonus * e.burn : 0);
+        let raw = s.dmg + c.strength + (s.burnBonus ? s.burnBonus * e.burn : 0)
+          + (s.execute && e.hp < e.maxHp / 2 ? s.execute : 0);
         if (c.weak > 0) raw = Math.floor(raw * 0.75);
         damageEnemy(e, Math.max(0, raw));
       }
     }
     if (e.hp > 0 && s.burn) { e.burn += s.burn; floater(e.x, enemyFloaterY(e, 150), `🔥 Burn ${e.burn}`, '#ff9a3d', 25); sfx.burn(); }
+    if (e.hp > 0 && s.poison) {
+      e.poison = (e.poison || 0) + s.poison + (hasRelic('venomvial') ? 2 : 0);
+      floater(e.x, enemyFloaterY(e, 150), `☣ Poison ${e.poison}`, '#7be86a', 26); sfx.poison();
+    }
+    if (e.hp > 0 && s.stun) {
+      e.stun = (e.stun || 0) + s.stun;
+      if (hasRelic('stunlens')) e.vuln += 2;
+      floater(e.x, enemyFloaterY(e, 176), '💫 STUNNED!', '#d9ccff', 30); sfx.stun();
+      st.effects.push({ kind: 'ring', x: e.x, y: e.y - 60, color: '#b8a7ff', age: 0, life: 0.5 });
+    }
     if (e.hp > 0 && s.vuln) { e.vuln += s.vuln; floater(e.x, enemyFloaterY(e, 150), `💔 Vuln ${e.vuln}`, '#ff8ac2', 25); }
     if (e.hp > 0 && s.weak) { e.weak += s.weak; floater(e.x, enemyFloaterY(e, 176), `🌀 Weak ${e.weak}`, '#c9a7ff', 25); }
   }
   if (s.draw) drawCards(s.draw);
   (s.exhaust ? c.exhaust : c.discard).push(inst);
+  // COMBO BURST on every 3rd card: AoE damage that scales with the chain.
+  if (c.combo % 3 === 0 && c.enemies.some(e => e.hp > 0)) {
+    const burstDmg = 5 + c.combo + (hasRelic('combobell') ? 5 : 0);
+    floater(640, 420, `⚡ COMBO ×${c.combo} BURST!`, '#ff8ac2', 42);
+    st.effects.push({ kind: 'ring', x: 640, y: 380, color: '#ff5a9d', age: 0, life: 0.55 });
+    st.shake = Math.max(st.shake, 7);
+    sfx.combo(c.combo);
+    for (const e of c.enemies.filter(e => e.hp > 0)) damageEnemy(e, burstDmg, { trueDamage: true });
+    if (hasRelic('combobell')) heal(2);
+  }
   checkCombatEnd();
 }
 
@@ -238,8 +285,9 @@ function checkCombatEnd() {
   if (st.hp <= 0) { st.screen = 'defeat'; sfx.lose(); return true; }
   if (c.enemies.every(e => e.hp <= 0)) {
     if (c.nodeType === 'boss') { st.screen = 'victory'; sfx.win(); return true; }
-    const goldBase = c.enemies.reduce((sum, e) => sum + st.rng.int(e.def.gold[0], e.def.gold[1]), 0);
-    const gold = Math.round(goldBase * (hasRelic('coinpurse') ? 1.4 : 1));
+    const goldBase = c.enemies.reduce((sum, e) =>
+      sum + st.rng.int(e.def.gold[0], e.def.gold[1]) * (e.affix?.id === 'gilded' ? 2 : 1), 0);
+    const gold = Math.round(goldBase * (hasRelic('coinpurse') ? 1.4 : 1) * (1 + (st.ascension || 0) * 0.12));
     st.gold += gold; st.stats.goldEarned += gold;
     if (hasRelic('warmcloak')) heal(6);
     st.reward = {
@@ -276,6 +324,23 @@ async function endTurn() {
       if (checkCombatEnd()) return;
       if (e.hp <= 0) continue;
     }
+    // v3 Poison ticks after Burn, ignoring Block, then decays by 1.
+    if ((e.poison || 0) > 0) {
+      damageEnemy(e, e.poison, { trueDamage: true, poison: true });
+      e.poison = Math.max(0, e.poison - 1);
+      await sleep(420);
+      if (checkCombatEnd()) return;
+      if (e.hp <= 0) continue;
+    }
+    // v3 Stun: the enemy loses its whole move.
+    if ((e.stun || 0) > 0) {
+      e.stun -= 1;
+      floater(e.x, enemyFloaterY(e, 140), '💫 STUNNED — move skipped!', '#d9ccff', 27);
+      sfx.stun();
+      await sleep(520);
+      if (checkCombatEnd()) return;
+      continue;
+    }
     const intent = e.intent;
     e.shake = -9;
     if (intent.k === 'atk' || intent.k === 'big') {
@@ -301,7 +366,8 @@ async function endTurn() {
   // Status clocks tick down; a fresh player turn begins.
   for (const e of c.enemies) { e.vuln = Math.max(0, e.vuln - 1); e.weak = Math.max(0, e.weak - 1); }
   c.weak = Math.max(0, c.weak - 1); c.vuln = Math.max(0, c.vuln - 1);
-  st.block = 0;
+  st.block = hasRelic('dawnmantle') ? Math.floor(st.block / 2) : 0;
+  c.combo = 0;
   c.turn++; st.stats.turns++;
   c.energy = c.maxEnergy;
   drawCards(5);
@@ -389,25 +455,38 @@ function titleBlock(big, sub, y = 128) {
 }
 
 function drawTitle() {
-  drawBackground(ctx, time, 'combat');
-  drawKeeper(ctx, 300, 400, time, 0);
-  const deco = { def: { ...ENEMIES.boss, scale: 1.35 }, hp: 165, maxHp: 165, burn: 0, phase2: false, phaseSeed: 2, flash: 0, shake: 0 };
-  drawEnemy(ctx, deco, 985, 385, time);
-  text(ctx, 'EMBERFALL DECK', 640, 128, 74, '#ffe9bd', 'center', '800');
-  text(ctx, '🔥  Climb the collapsing clocktower. Draft your deck. Snuff out The Hollow Hour.  🔥', 640, 182, 20, COLORS.gold, 'center', '700');
-  panel(ctx, 390, 222, 500, 196);
+  drawBackground(ctx, time, 'boss');
+  drawKeeper(ctx, 255, 415, time, 0);
+  const deco = { def: { ...ENEMIES.boss, scale: 1.5 }, hp: 84, maxHp: 152, burn: 5, poison: 4, stun: 0,
+                 phase2: true, phaseSeed: 2, flash: 0, shake: 0 };
+  drawEnemy(ctx, deco, 1015, 395, time);
+  text(ctx, 'EMBERFALL DECK', 640, 104, 78, '#ffe9bd', 'center', '800');
+  text(ctx, '🔥  Climb the collapsing clocktower. Draft your deck. Snuff out The Hollow Hour.  🔥', 640, 156, 20, COLORS.gold, 'center', '700');
+  panel(ctx, 375, 192, 530, 212);
   const lines = [
-    '🗺  Choose your path up 10 branching floors',
-    '🃏  3 Energy · 5 cards · read enemy intents ⚔ 🛡 ✦ ☠',
-    '🔥  Stack Burn, Vulnerable & Strength combos',
-    '🏺  Draft cards, buy relics, rest at campfires',
-    '👑  The boss cracks into Phase 2 below half HP'
+    '🗺  Branching 10-floor tower: elites, shops, events',
+    '🃏  28 cards · 16 relics · 12 enemies · read intents ⚔ ☠',
+    '⚡  COMBO: every 3rd card bursts for AoE damage',
+    '🔥☣💫  Stack Burn, Poison & Stun — skip boss moves!',
+    '👑  Elite affixes + boss Phase 2 below half HP'
   ];
-  lines.forEach((l, i) => text(ctx, l, 640, 258 + i * 34, 18.5, COLORS.parchment, 'center', '600'));
-  addButton(515, 452, 250, 64, '▶  BEGIN THE CLIMB', () => { st.screen = 'map'; sfx.select(); },
-    { accent: true, size: 22, sub: `seed ${st.seed} · HP 72 · 60 gold` });
-  text(ctx, 'Click cards to play · 1–5 play card · E / Enter end turn · M mute · fully offline', 640, 566, 16, COLORS.dim, 'center', '600');
-  text(ctx, 'A roguelike deckbuilder — every run a new tower, every deck your own.', 640, 596, 16, COLORS.dim, 'center', '600');
+  lines.forEach((l, i) => text(ctx, l, 640, 230 + i * 35, 18.5, COLORS.parchment, 'center', '600'));
+  addButton(465, 432, 350, 66, '▶  BEGIN THE CLIMB', () => { st.screen = 'map'; sfx.select(); },
+    { accent: true, size: 23, sub: `seed ${st.seed} · HP 72 · 60 gold${st.ascension ? ` · Ascension ${st.ascension}` : ''}` });
+  // v3 meta: Ascension difficulty ladder + Daily Run (same tower for everyone today).
+  addButton(375, 516, 255, 54, `🔥 Ascension ${st.ascension} ▸`, () => {
+    st.ascension = (st.ascension + 1) % 6; sfx.select();
+  }, { size: 19, sub: st.ascension ? 'tougher foes, +12% gold/level' : 'click for harder runs' });
+  addButton(650, 516, 255, 54, '📅 Daily Run', () => {
+    const d = new Date();
+    const dailySeed = d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate();
+    const asc = st.ascension;
+    newRun(dailySeed, asc);
+    st.screen = 'map'; sfx.relic();
+    toast(`📅 Daily tower — seed ${dailySeed}. Same climb for everyone today!`);
+  }, { size: 19, sub: 'one seeded tower per day' });
+  text(ctx, 'Click cards to play · 1–5 play card · E / Enter end turn · M mute · fully offline', 640, 612, 16, COLORS.dim, 'center', '600');
+  text(ctx, 'A roguelike deckbuilder — every run a new tower, every deck your own.', 640, 642, 16, COLORS.dim, 'center', '600');
 }
 
 function drawMap() {
@@ -492,15 +571,14 @@ function drawMap() {
 }
 
 function cardFanPositions(n) {
-  // 144px spacing for a normal 5-card hand: cards are 142 wide, so neighbours
-  // no longer overlap at all and every card name stays fully readable, while
-  // the outer cards still clear the keeper plate (left) and END TURN (right).
-  const spacing = n <= 5 ? 144 : Math.max(100, 700 / n);
+  // v3: bigger 150px cards at 152px spacing — no overlap, names fully readable,
+  // outer cards still clear the keeper plate (left) and END TURN (right).
+  const spacing = n <= 5 ? 152 : Math.max(104, 720 / n);
   const startX = 640 - ((n - 1) * spacing) / 2;
   return Array.from({ length: n }, (_, i) => ({
-    x: startX + i * spacing - 71,
-    y: 508 + Math.abs(i - (n - 1) / 2) * 7,
-    angle: (i - (n - 1) / 2) * 0.035
+    x: startX + i * spacing - 75,
+    y: 502 + Math.abs(i - (n - 1) / 2) * 7,
+    angle: (i - (n - 1) / 2) * 0.03
   }));
 }
 
@@ -540,7 +618,16 @@ function drawCombat() {
     panel(ctx, 640 - w / 2, 62, w, 42, 'rgba(30,12,20,0.94)', COLORS.gold);
     text(ctx, c.banner, 640, 84, 21, '#ffe9bd', 'center', '800');
   }
-  text(ctx, `Turn ${c.turn}`, 640, c.bannerT > 0 ? 122 : 84, 16, COLORS.dim, 'center', '700');
+  if (!st.coverTitle) text(ctx, `Turn ${c.turn}`, 640, c.bannerT > 0 ? 122 : 84, 16, COLORS.dim, 'center', '700');
+  // v3 combo meter above the hand, left of the enemy plates.
+  if (c.combo > 0) drawComboMeter(ctx, c.combo, 470, 468);
+  // Cover staging only: big title + tagline ribbon over the boss fight,
+  // ending at x=860 so the boss intent plate (x>=880) stays fully visible.
+  if (st.coverTitle) {
+    panel(ctx, 235, 58, 625, 92, 'rgba(18,8,18,0.9)', COLORS.gold);
+    text(ctx, '🔥 EMBERFALL DECK 🔥', 547, 92, 43, '#ffe9bd', 'center', '800');
+    text(ctx, 'Draft. Combo. Poison. Stun the Hollow Hour.', 547, 130, 19, COLORS.gold, 'center', '700');
+  }
 
   // Energy orb + piles
   const orb = ctx.createRadialGradient(92, 596, 6, 100, 606, 52);
@@ -559,19 +646,19 @@ function drawCombat() {
     (a === c.selected ? 1 : 0) - (b === c.selected ? 1 : 0));
   for (const i of order) {
     const inst = c.hand[i]; const pos = positions[i];
-    const hover = mouse.x >= pos.x && mouse.x <= pos.x + 142 && mouse.y >= pos.y - 30 && mouse.y <= pos.y + 198;
+    const hover = mouse.x >= pos.x && mouse.x <= pos.x + 150 && mouse.y >= pos.y - 30 && mouse.y <= pos.y + 208;
     const lift = c.selected === i ? 44 : hover ? 30 : 0;
-    drawCard(ctx, inst, pos.x, pos.y - lift, 142, 198, {
+    drawCard(ctx, inst, pos.x, pos.y - lift, 150, 208, {
       hover, selected: c.selected === i,
       playable: cardStats(inst).cost <= c.energy && !c.busy,
       angle: c.selected === i || hover ? 0 : pos.angle
     });
     // Hotkey badge bottom-right, in its own pill — top-right used to sit on the card name.
-    ctx.beginPath(); ctx.arc(pos.x + 126, pos.y - lift + 182, 11, 0, Math.PI * 2);
+    ctx.beginPath(); ctx.arc(pos.x + 134, pos.y - lift + 192, 11, 0, Math.PI * 2);
     ctx.fillStyle = 'rgba(16,10,20,0.85)'; ctx.fill();
     ctx.strokeStyle = 'rgba(242,182,79,0.7)'; ctx.lineWidth = 1.5; ctx.stroke();
-    text(ctx, String(i + 1), pos.x + 126, pos.y - lift + 183, 13, '#ffe9bd', 'center', '800');
-    buttons.push({ x: pos.x, y: pos.y - lift, w: 142, h: 198, invisible: true, cardIndex: i,
+    text(ctx, String(i + 1), pos.x + 134, pos.y - lift + 193, 13, '#ffe9bd', 'center', '800');
+    buttons.push({ x: pos.x, y: pos.y - lift, w: 150, h: 208, invisible: true, cardIndex: i,
       action: () => clickCard(i) });
   }
   if (c.selected >= 0) {
@@ -597,7 +684,7 @@ function clickCard(i) {
 function drawReward() {
   drawBackground(ctx, time, 'combat');
   drawHud(ctx, st);
-  titleBlock(st.reward.elite ? '💀 ELITE SNUFFED!' : '⚔ VICTORY!', `+${st.reward.gold} gold earned · choose 1 card to add to your deck`, 116);
+  titleBlock(st.reward.elite ? 'ELITE SNUFFED!' : 'VICTORY!', `💀 +${st.reward.gold} gold earned · choose 1 card to add to your deck`, 116);
   if (st.reward.relic) {
     const r = RELICS[st.reward.relic];
     panel(ctx, 390, 168, 500, 54, 'rgba(46,30,10,0.94)', COLORS.gold);
@@ -645,7 +732,12 @@ function burstFlames() {
 function drawShop() {
   drawBackground(ctx, time, 'map');
   drawHud(ctx, st);
-  titleBlock('🛒 The Moth Merchant', `"Shiny cards, keeper. Shiny relics. No refunds."  ·  You have 🪙 ${st.gold}`, 104);
+  // The merchant herself, looming over her wares (v3 shop staging).
+  const merchant = { def: { ...ENEMIES.moth, scale: 0.72 }, hp: 30, maxHp: 30, burn: 0, poison: 0, stun: 0,
+                     phase2: false, phaseSeed: 1, flash: 0, shake: 0 };
+  drawEnemy(ctx, merchant, 118, 252, time);
+  text(ctx, '🦋 Moth Merchant', 118, 352, 16, COLORS.gold, 'center', '700');
+  titleBlock('The Moth Merchant', `"Shiny cards, keeper. Shiny relics. No refunds."  ·  You have 🪙 ${st.gold}`, 104);
   st.shop.cards.forEach((offer, i) => {
     const x = 300 + i * 250 - 82, y = 196;
     drawCard(ctx, offer, x, y, 164, 228, { dim: offer.sold, playable: st.gold >= offer.price && !offer.sold });
@@ -660,17 +752,17 @@ function drawShop() {
   st.shop.relics.forEach((offer, i) => {
     const r = RELICS[offer.id];
     const x = 1086, y = 196 + i * 158;
-    panel(ctx, x - 6, y, 188, 146, 'rgba(24,14,26,0.92)', offer.sold ? '#554a63' : COLORS.gold);
-    text(ctx, r.icon, x + 88, y + 36, 40, '#fff', 'center', '400');
-    text(ctx, r.name, x + 88, y + 72, 16, '#ffe9bd', 'center', '700');
-    ctx.font = "600 13px Georgia, serif";
-    const words = r.text.split(' '); let line = '', ly = y + 94;
+    panel(ctx, x - 6, y, 188, 148, 'rgba(24,14,26,0.92)', offer.sold ? '#554a63' : COLORS.gold);
+    text(ctx, r.icon, x + 88, y + 30, 36, '#fff', 'center', '400');
+    text(ctx, r.name, x + 88, y + 62, 16, '#ffe9bd', 'center', '700');
+    ctx.font = "600 12.5px Georgia, serif";
+    const words = r.text.split(' '); let line = '', ly = y + 84;
     for (const w of words) {
-      if (ctx.measureText(line + ' ' + w).width > 168 && line) { text(ctx, line, x + 88, ly, 13, COLORS.dim, 'center', '600'); ly += 17; line = w; }
+      if (ctx.measureText(line + ' ' + w).width > 168 && line) { text(ctx, line, x + 88, ly, 12.5, COLORS.dim, 'center', '600'); ly += 15; line = w; }
       else line = line ? line + ' ' + w : w;
     }
-    if (line) text(ctx, line, x + 88, ly, 13, COLORS.dim, 'center', '600');
-    addButton(x + 24, y + 108, 128, 34, offer.sold ? 'Sold' : `🪙 ${offer.price}`, () => {
+    if (line) text(ctx, line, x + 88, ly, 12.5, COLORS.dim, 'center', '600');
+    addButton(x + 24, y + 112, 128, 32, offer.sold ? 'Sold' : `🪙 ${offer.price}`, () => {
       if (offer.sold || st.gold < offer.price) { toast('Not enough gold.'); return; }
       st.gold -= offer.price; offer.sold = true;
       gainRelic(offer.id); toast(`🏺 Gained ${r.icon} ${r.name}!`);
@@ -732,20 +824,22 @@ function drawEnd(victory) {
     `Seed ${st.seed} · Floors cleared ${st.stats.floorsCleared}`,
     `Enemies snuffed ${st.stats.kills} · Cards played ${st.stats.cardsPlayed}`,
     `Damage dealt ${st.stats.damageDealt} · Gold earned ${st.stats.goldEarned}`,
-    `Final deck ${st.deck.length} cards · Relics ${st.relics.length}`
+    `Final deck ${st.deck.length} cards · Relics ${st.relics.length} · Best combo ×${st.stats.bestCombo || 0}${st.ascension ? ` · Ascension ${st.ascension}` : ''}`
   ];
   rows.forEach((r, i) => text(ctx, r, 640, 466 + i * 34, 18, COLORS.parchment, 'center', '600'));
   addButton(495, 622, 290, 58, '🔁 New run (new seed)', () => {
-    newRun(Math.floor(Math.random() * 900000) + 1000);
+    newRun(Math.floor(Math.random() * 900000) + 1000, st.ascension);
     st.screen = 'map'; sfx.select();
   }, { accent: true, size: 19 });
 }
 
 // ---------------------------------------------------------------- shot mode
-// Deterministic staged states for screenshots: ?shot=cover|map|reward|boss&seed=7
+// Deterministic staged states for screenshots: ?shot=cover|map|reward|shop&seed=7
+// v3 cover = the single most dramatic frame: Phase-2 boss, combo burst mid-flight,
+// Burn+Poison+Vulnerable stacked, HEAVY intent telegraphed, title ribbon on top.
 function setupShot(kind, seed) {
-  newRun(seed);
-  st.floaters = []; st.particles = [];
+  newRun(seed, kind === 'cover' || kind === 'map' ? 2 : 0);
+  st.floaters = []; st.particles = []; st.effects = [];
   const stageCombat = (enemyIds, handIds, tweak) => {
     const node = { id: 'shot', floor: st.floor, type: enemyIds.includes('boss') ? 'boss' : 'battle' };
     st.pendingId = null;
@@ -756,30 +850,38 @@ function setupShot(kind, seed) {
       drawPile: Array.from({ length: 7 }, () => ({ id: 'strike', up: false })),
       hand: handIds.map(h => typeof h === 'string' ? { id: h, up: false } : h),
       discard: [{ id: 'guard', up: false }, { id: 'strike', up: false }], exhaust: [],
-      energy: 3, maxEnergy: 3, turn: 3, selected: -1, busy: false,
+      energy: 3, maxEnergy: 3, turn: 3, selected: -1, busy: false, combo: 0,
       strength: 1, weak: 0, vuln: 0, banner: '', bannerT: 0
     };
     st.screen = 'combat';
     tweak?.(enemies);
   };
   if (kind === 'cover') {
-    st.floor = 3; st.hp = 58; st.gold = 124; st.block = 9;
-    st.relics = ['brasskey', 'oilheart'];
-    st.deck = Array.from({ length: 14 }, () => ({ id: 'strike', up: false }));
-    stageCombat(['knight', 'moth'], ['cinder', { id: 'strike', up: true }, 'phoenix', 'guard', 'kindle'], ([knight, moth]) => {
-      knight.hp = 31; knight.maxHp = 46; knight.burn = 4; knight.vuln = 1; knight.block = 6;
-      knight.intent = { k: 'big', amt: 16 };
-      moth.hp = 19; moth.maxHp = 27; moth.burn = 2; moth.intent = { k: 'atk', amt: 9 };
-      st.combat.banner = '⚔ Floor 4 — Rust Knight & Cinder Moth'; st.combat.bannerT = 99;
-      // Beside the knight's sword arm, clear of his HEAVY intent plate above.
-      st.floaters.push({ x: knight.x - 102, y: knight.y - 62, str: '-14', color: '#ffd97a', size: 42, age: 0.18, life: 1.25 });
-      st.floaters.push({ x: 215, y: 262, str: '🛡 +9', color: '#7ab8e8', size: 27, age: 0.3, life: 1.25 });
+    // THE cover frame: Phase-2 boss at Ascension 2, combo burst landing,
+    // Burn+Poison+Vulnerable stacked, title ribbon, five relics, rare hand.
+    st.floor = 10; st.hp = 47; st.maxHp = 84; st.gold = 238; st.block = 14;
+    st.coverTitle = true; st.hideRelicNames = true;
+    st.relics = ['brasskey', 'oilheart', 'venomvial', 'combobell', 'phoenixegg'];
+    st.deck = Array.from({ length: 19 }, () => ({ id: 'strike', up: false }));
+    stageCombat(['boss'], [{ id: 'inferno', up: true }, 'shatter', 'venom', 'supernova', 'waltz'], ([boss]) => {
+      boss.x = 960; boss.y = 302;
+      boss.hp = 71; boss.maxHp = 180; boss.burn = 7; boss.poison = 6; boss.vuln = 2; boss.strength = 3;
+      boss.phase2 = true; boss.intent = { k: 'big', amt: 25 };
+      st.combat.turn = 6; st.combat.combo = 3; st.combat.strength = 2; st.combat.energy = 3;
+      st.combat.bannerT = 0;
+      st.effects.push(
+        { kind: 'fireball', x: 300, y: 330, tx: 960, ty: 272, color: '#ff8a3d', age: 0.3, life: 0.42 },
+        { kind: 'slash', x: 960, y: 278, angle: -0.65, color: '#ffe9bd', age: 0.08, life: 0.34 },
+        { kind: 'ring', x: 960, y: 300, color: '#ff5a9d', age: 0.22, life: 0.55 });
+      st.floaters.push({ x: 752, y: 205, str: '-32 CRIT!', color: '#ffd97a', size: 46, age: 0.12, life: 1.25 });
+      st.floaters.push({ x: 585, y: 398, str: '⚡ COMBO ×3 BURST!', color: '#ff8ac2', size: 38, age: 0.12, life: 1.25 });
+      st.floaters.push({ x: 215, y: 252, str: '🛡 +14', color: '#7ab8e8', size: 28, age: 0.25, life: 1.25 });
       for (let i = 0; i < 22; i++) st.particles.push({
-        x: knight.x + Math.sin(i * 2.7) * 80, y: knight.y - 40 + Math.cos(i * 1.9) * 70,
-        vx: 0, vy: 0, r: 2.5 + (i % 3), color: i % 2 ? '#ffc857' : '#ff7a33', age: 0.2, life: 1 });
+        x: boss.x + Math.sin(i * 2.3) * 150, y: boss.y - 60 + Math.cos(i * 1.7) * 115,
+        vx: 0, vy: 0, r: 2.5 + (i % 3), color: i % 3 ? '#ff5a2d' : '#7be86a', age: 0.2, life: 1 });
     });
   } else if (kind === 'map') {
-    st.floor = 4; st.hp = 51; st.gold = 138; st.relics = ['brasskey', 'warmcloak', 'coinpurse'];
+    st.floor = 4; st.hp = 51; st.gold = 138; st.relics = ['brasskey', 'venomvial', 'combobell', 'coinpurse'];
     st.deck = Array.from({ length: 15 }, () => ({ id: 'strike', up: false }));
     // Mark a believable climbed path.
     let cur = st.map.floors[0][1]; cur.done = true;
@@ -791,29 +893,31 @@ function setupShot(kind, seed) {
     st.screen = 'map';
   } else if (kind === 'reward') {
     st.floor = 5; st.hp = 44; st.gold = 176;
-    st.relics = ['brasskey', 'oilheart', 'wildfire', 'warmcloak'];
+    st.relics = ['brasskey', 'venomvial', 'combobell', 'warmcloak'];
     st.deck = Array.from({ length: 16 }, () => ({ id: 'strike', up: false }));
     st.reward = {
-      gold: 52, elite: true, relic: 'wildfire',
-      cards: [{ id: 'inferno', up: false }, { id: 'phoenix', up: true }, { id: 'timestop', up: false }]
+      gold: 68, elite: true, relic: 'combobell',
+      cards: [{ id: 'shatter', up: false }, { id: 'guillotine', up: true }, { id: 'toxicrain', up: false }]
     };
     st.screen = 'reward';
-  } else if (kind === 'boss') {
-    st.floor = 10; st.hp = 41; st.maxHp = 84; st.gold = 230; st.block = 12;
-    st.relics = ['brasskey', 'oilheart', 'wildfire', 'ironlantern', 'phoenixegg'];
-    st.deck = Array.from({ length: 19 }, () => ({ id: 'strike', up: false }));
-    stageCombat(['boss'], ['supernova', { id: 'inferno', up: true }, 'aegis', 'cinder', 'stoke'], ([boss]) => {
-      boss.hp = 84; boss.maxHp = 152; boss.burn = 6; boss.vuln = 2; boss.strength = 3;
-      boss.phase2 = true; boss.intent = { k: 'big', amt: 25 };
-      st.combat.turn = 6;
-      st.combat.banner = '☠ PHASE 2 — The Hollow Hour cracks open! +3 Strength!';
-      st.combat.bannerT = 99;
-      // Left of the boss gear, clear of the HEAVY 28 intent plate above it.
-      st.floaters.push({ x: boss.x - 168, y: boss.y - 88, str: '-21', color: '#ffd97a', size: 44, age: 0.15, life: 1.25 });
-      for (let i = 0; i < 26; i++) st.particles.push({
-        x: boss.x + Math.sin(i * 2.3) * 130, y: boss.y - 60 + Math.cos(i * 1.7) * 100,
-        vx: 0, vy: 0, r: 2.5 + (i % 3), color: i % 2 ? '#ff5a2d' : '#ffc857', age: 0.2, life: 1 });
-    });
+  } else if (kind === 'shop' || kind === 'boss') {
+    // v3 fourth frame: the Moth Merchant — cards, relics, heal, card removal.
+    st.floor = 6; st.hp = 52; st.maxHp = 84; st.gold = 264;
+    st.relics = ['brasskey', 'oilheart', 'haggle'];
+    st.deck = Array.from({ length: 17 }, () => ({ id: 'strike', up: false }));
+    st.shop = {
+      cards: [
+        { id: 'frozen', up: false, sold: false, price: 54 },
+        { id: 'venom', up: true, sold: false, price: 63 },
+        { id: 'inferno', up: false, sold: false, price: 86 }
+      ],
+      relics: [
+        { id: 'stunlens', sold: false, price: 101 },
+        { id: 'dawnmantle', sold: false, price: 101 }
+      ],
+      healPrice: 32, removePrice: 45
+    };
+    st.screen = 'shop';
   }
 }
 
@@ -821,6 +925,8 @@ function setupShot(kind, seed) {
 function draw() {
   buttons = [];
   ctx.clearRect(0, 0, W, H);
+  ctx.save();
+  if (st.shake > 0.2) ctx.translate((Math.random() - 0.5) * st.shake, (Math.random() - 0.5) * st.shake);
   if (st.screen === 'title') drawTitle();
   else if (st.screen === 'map') drawMap();
   else if (st.screen === 'combat') drawCombat();
@@ -831,8 +937,10 @@ function draw() {
   else if (st.screen === 'treasure') drawTreasure();
   else if (st.screen === 'victory') drawEnd(true);
   else if (st.screen === 'defeat') drawEnd(false);
+  drawEffects(ctx, st.effects);
   drawParticles(ctx, st.particles);
   drawFloaters(ctx, st.floaters);
+  ctx.restore();
   if (st.messageT > 0 && st.message) {
     ctx.font = "700 18px Georgia, serif";
     const w = Math.min(1060, ctx.measureText(st.message).width + 52);
@@ -858,6 +966,10 @@ function frame(ts) {
     st.floaters = st.floaters.filter(f => f.age < f.life);
     for (const p of st.particles) { p.age += dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 260 * dt; }
     st.particles = st.particles.filter(p => p.age < p.life);
+    for (const fx of st.effects) fx.age += dt;
+    st.effects = st.effects.filter(fx => fx.age < fx.life);
+    st.shake *= Math.pow(0.001, dt);
+    if (st.shake < 0.2) st.shake = 0;
   }
   draw();
   requestAnimationFrame(frame);
