@@ -11,7 +11,9 @@ great clock is creeping toward a midnight that never ends. Every floor is a
 branching map of battles, elites, campfires, a moth merchant, treasure caches
 and strange events. Draft cards after every victory, bend the rules with
 relics, chain **Combo Bursts**, stack **Burn + Poison**, **Stun** the boss out
-of its heaviest move, and snuff out **The Hollow Hour** at the summit — before
+of its heaviest move, pop **potions** from your belt, charge the **Lantern
+Surge** into a **☀ Dawn Nova**, **fuse** two basic cards into an upgraded rare
+at the shop forge, and snuff out **The Hollow Hour** at the summit — before
 your lantern goes out. Every run is seeded (the seed is shown in the HUD), so
 a tower can be replayed or shared with `?seed=123`. Climb harder with
 **Ascension 1–5** (tougher foes, +12% gold per level) or take the **Daily Run**
@@ -28,18 +30,35 @@ a tower can be replayed or shared with `?seed=123`. Climb harder with
 - **⚡ Combo:** every card you play in a turn builds the chain — every **3rd
   card** triggers a **COMBO BURST** (AoE damage that scales with the chain,
   screen-shake and all). Cheap 0-cost cards like Ember Waltz exist to feed it.
+  Played cards visibly fly from your hand to their target.
+- **🧪 Potions:** a 3-slot belt (4 with the Alchemist Satchel), stocked at run
+  start and refilled by elites (always), normal fights (35%), treasure caches
+  and the shop shelf. Potions are **free actions** — no Energy cost, combo
+  chain untouched: Ember Draught (12 AoE + 3 Burn), Iron Tonic (16 Block),
+  Swift Elixir (+2 Energy, draw 2), Venom Flask (8 Poison to all), Dawn
+  Cordial (heal 20 + cleanse). Click a bottle or press `Z`/`X`/`C`/`V`.
+- **☀ Lantern Surge:** playing cards, bursting combos and taking hits charge
+  the Surge meter above your hand. At 100%, press `F` (or click the meter)
+  for **DAWN NOVA** — 18 damage to all enemies, heal 10, gain 12 Block and
+  cleanse Weak/Vulnerable. The Surge Lantern relic charges it 50% faster.
 - **Statuses:** 🔥 **Burn** and ☣ **Poison** tick at the start of the enemy's
   turn, ignoring Block (both can kill before it acts), 💫 **Stun** makes an
   enemy skip its whole move, 💔 **Vulnerable** = +50% damage taken, 🌀 **Weak**
   = −25% damage dealt, 💪 **Strength** adds to every attack, 🛡 **Block**
   absorbs damage and resets each turn.
 - **Deckbuilding:** after each victory pick **1 of 3 cards** (or skip to keep
-  the deck thin). Elites roll a visible **affix** (🛡 Armored, 💢 Enraged,
-  🌵 Thorny, 🪙 Gilded) and grant **relics**; campfires heal 30% or upgrade a
-  card (`+`); the shop sells cards, relics, healing and card removal.
+  the deck thin) — each offer shows its archetype tag and exact `+` upgrade
+  preview. Elites roll a visible **affix** (🛡 Armored, 💢 Enraged,
+  🌵 Thorny, 🪙 Gilded) and grant **relics + a potion**; campfires heal 30%
+  or upgrade a card (`+`, with before→after preview); the shop sells cards,
+  relics, a potion, healing and card removal — and runs the **🔥 Fusion
+  Forge**: melt two basic cards (previewed on the button) into one upgraded
+  rare. The map screen shows your expedition state and one honest tip.
 - **Win / lose:** defeat the boss — who cracks into **Phase 2** below half HP
-  with +3 Strength and a crueler pattern — or fall, and read your run summary
-  (best combo included).
+  with +3 Strength, +12 Block, a crueler pattern and the **⏳ Midnight Toll**
+  (every 2nd Phase-2 turn it steals 1 Energy next turn, Weakens you and gains
+  8 Block; the countdown is on its plate) — or fall, and read your run summary
+  (best combo, potions used, Dawn Novas and fusions included).
 
 ### Controls
 
@@ -48,11 +67,13 @@ a tower can be replayed or shared with `?seed=123`. Climb harder with
 | Click card | Play it (self/AoE cards play instantly) |
 | Click card, then enemy | Target a single-enemy card |
 | `1`–`5` | Play / select card in hand |
+| `Z` / `X` / `C` / `V` | Drink potion in belt slot 1–4 |
+| `F` | ☀ Dawn Nova (when Surge is 100%) |
 | `E` or `Enter` | End turn |
 | `Esc` | Cancel targeting |
 | `M` | Mute / unmute procedural sound |
 
-## Cards (28)
+## Cards (32)
 
 Starters: **Ember Strike** (6 dmg), **Ashen Guard** (5 Block), **Kindle**
 (0-cost, 3 Burn), **Lantern Flare** (4 dmg, draw 2).
@@ -66,9 +87,11 @@ Uncommons: Twin Candles (2 hits), Second Wind (draw 3), Thorn Candle,
 Rares: **Inferno** (18 dmg + 5 Burn), **Supernova** (12 AoE + 4 Burn),
 Stolen Hour (draw 3, +2 Energy), Aegis of Dawn, **Shatter Bell**
 (12 dmg + Stun), **Midnight Guillotine** (16 dmg, +14 vs below-half-HP).
+New in v4: **Ironroot Aegis** (Block + Strength), **Dawnblade** (dmg + heal),
+**Gravebell Toll** (dmg + Vulnerable + Weak), **Starfall Hour** (AoE + draw).
 Every card can be upgraded (`+`) for bigger numbers.
 
-## Relics (16)
+## Relics (18)
 
 Brass Key (+1 Energy turn 1) · Oil Heart (Burn +1) · Wildfire Wick (Burn
 spreads) · Warm Cloak (heal after victories) · Iron Lantern (start with
@@ -77,7 +100,8 @@ Block) · Moth Wing (draw +1 turn 1) · Coin Purse (+40% gold) · Whetstone
 Haggler's Token (−25% shop prices) · Phoenix Egg (survive death once) ·
 **Venom Vial** (Poison +2 stacks) · **Combo Bell** (Burst +5 dmg, heal 2) ·
 **Stasis Lens** (Stun also applies Vulnerable) · **Dawn Mantle** (keep half
-your Block between turns).
+your Block between turns) · **Surge Lantern** (Surge charges 50% faster) ·
+**Alchemist Satchel** (+1 potion slot, gain a potion).
 
 ## Enemies (12)
 
@@ -99,8 +123,10 @@ with no libraries, no network calls and no external fonts. Sound is procedural
 WebAudio and starts after your first click/keypress.
 
 Screenshot staging (deterministic, 1280×720, no input needed):
-`?shot=cover&seed=7` (Phase-2 boss + combo burst), `?shot=map&seed=7`,
-`?shot=reward&seed=7`, `?shot=shop&seed=7` — see `shots.json`.
+`?shot=cover&seed=7` (Phase-2 boss + Midnight Toll + combo burst + Dawn Nova
+ready + potion belt + card mid-flight), `?shot=map&seed=7` (expedition panel),
+`?shot=reward&seed=7` (relic + potion drop, upgrade previews),
+`?shot=shop&seed=7` (potion shelf + Fusion Forge) — see `shots.json`.
 
 ## Layout
 
@@ -108,12 +134,12 @@ Screenshot staging (deterministic, 1280×720, no input needed):
 game/index.html        page shell (1280×720 canvas, letterboxed)
 game/styles.css        stage styling
 game/src/config.js     constants, seeded RNG, text wrapping
-game/src/cards.js      28 cards + 16 relics as data, card text/stats
+game/src/cards.js      32 cards + 18 relics + 5 potions as data, card text/stats
 game/src/enemies.js    12 enemies, intent patterns, elite affixes
 game/src/map.js        branching 10-floor tower + boss generation
-game/src/render.js     backdrop, keeper/enemy art, cards, HUD, slash/combo FX
-game/src/audio.js      procedural WebAudio SFX (incl. combo/poison/stun)
-game/src/main.js       state, combat engine (combo/poison/stun), screens, input
+game/src/render.js     backdrop, keeper/enemy art, cards, HUD, slash/combo/ghost FX
+game/src/audio.js      procedural WebAudio SFX (incl. combo/potion/surge/fusion)
+game/src/main.js       state, combat engine (combo/potions/surge/toll/fusion), screens, input
 main.ts                make.fun courier: copies game/ + screenshots/, writes dossier.json
 serve.ts               tiny static server for local play (port 8080)
 vendor/makefun-game.ts official make.fun kit library (unmodified)
