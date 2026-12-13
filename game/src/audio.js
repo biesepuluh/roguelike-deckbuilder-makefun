@@ -52,5 +52,9 @@ export const sfx = {
   combo: (n = 3) => { tone(660 + n * 90, 0.16, 'triangle', 0.16, 990 + n * 120); noise(0.18, 0.12, 0, 2600); },
   poison: () => { tone(300, 0.3, 'sine', 0.1, 140); noise(0.25, 0.07, 0, 500); },
   stun: () => { tone(1400, 0.22, 'square', 0.07, 500); tone(2100, 0.3, 'sine', 0.08, 900, 0.05); },
-  slash: () => noise(0.14, 0.16, 0, 3200)
+  slash: () => noise(0.14, 0.16, 0, 3200),
+  // v4: potion glug, Dawn Nova surge, fusion forge clang.
+  potion: () => { tone(420, 0.16, 'sine', 0.12, 840); tone(840, 0.2, 'sine', 0.1, 1260, 0.09); noise(0.2, 0.06, 0, 1200); },
+  surge: () => { [392, 587, 880, 1175, 1568].forEach((f, i) => tone(f, 0.42, 'triangle', 0.16, null, i * 0.07)); noise(0.5, 0.2, 0.1, 420); },
+  fusion: () => { tone(196, 0.4, 'square', 0.1, 98); tone(1568, 0.5, 'sine', 0.12, null, 0.08); noise(0.3, 0.14, 0, 2600); }
 };

@@ -1,4 +1,4 @@
-// Card and relic definitions (v3: 28 cards, 16 relics). Effects are data, executed by
+// Card and relic definitions (v4: 32 cards, 18 relics, 5 potions). Effects are data, executed by
 // the combat engine in main.js: dmg / block / burn / poison / stun / draw / energy /
 // heal / vuln / weak / strength / hits / aoe / exhaust / execute (bonus vs <50% HP).
 // `up` is the numeric bonus applied to dmg/block/burn/heal when the card is upgraded (+).
@@ -31,8 +31,24 @@ export const CARDS = {
   frozen:      { name: 'Frozen Minute',  cost: 1, type: 'Spell',  rarity: 'uncommon', target: 'enemy', icon: '❄', hue: '#5fa8bf', stun: 1, draw: 1, exhaust: true, up: 0 },
   waltz:       { name: 'Ember Waltz',    cost: 0, type: 'Attack', rarity: 'common',   target: 'enemy', icon: '💃', hue: '#e56a8a', dmg: 4, draw: 1, up: 2 },
   shatter:     { name: 'Shatter Bell',   cost: 2, type: 'Attack', rarity: 'rare',     target: 'enemy', icon: '💥', hue: '#8a6adf', dmg: 12, stun: 1, exhaust: true, up: 5 },
-  guillotine:  { name: 'Midnight Guillotine', cost: 3, type: 'Attack', rarity: 'rare', target: 'enemy', icon: '🌙', hue: '#3a4a8f', dmg: 16, execute: 14, up: 6 }
+  guillotine:  { name: 'Midnight Guillotine', cost: 3, type: 'Attack', rarity: 'rare', target: 'enemy', icon: '🌙', hue: '#3a4a8f', dmg: 16, execute: 14, up: 6 },
+  // --- v4: Surge-era hybrids (damage + sustain / control) -------------------
+  dawnblade:   { name: 'Dawnblade',      cost: 2, type: 'Attack', rarity: 'uncommon', target: 'enemy', icon: '🌅', hue: '#bf6a2d', dmg: 9, heal: 4, up: 3 },
+  gravebell:   { name: 'Gravebell Toll', cost: 1, type: 'Spell',  rarity: 'uncommon', target: 'enemy', icon: '🔔', hue: '#5f4a8f', dmg: 7, vuln: 1, weak: 2, up: 3 },
+  starfall:    { name: 'Starfall Hour',  cost: 2, type: 'Attack', rarity: 'rare',     target: 'all',   icon: '🌠', hue: '#4a5fbf', dmg: 7, draw: 1, aoe: true, up: 3 },
+  ironroot:    { name: 'Ironroot Aegis', cost: 1, type: 'Power',  rarity: 'common',   target: 'self',  icon: '🌳', hue: '#4d7a4d', block: 9, strength: 1, exhaust: true, up: 4 }
 };
+
+// v4 POTIONS: single-use belt items (keys Z / X / C / V), usable only in combat.
+// They do not cost Energy and do not break the combo chain — pure panic buttons.
+export const POTIONS = {
+  ember: { name: 'Ember Draught', icon: '🧪', color: '#ff7a33', text: '12 damage + 3 Burn to ALL enemies.' },
+  iron:  { name: 'Iron Tonic',    icon: '🛡', color: '#7ab8e8', text: 'Gain 16 Block instantly.' },
+  swift: { name: 'Swift Elixir',  icon: '⚡', color: '#ffd97a', text: 'Gain 2 Energy and draw 2 cards.' },
+  venom: { name: 'Venom Flask',   icon: '☣', color: '#7be86a', text: 'Apply 8 Poison to ALL enemies.' },
+  dawn:  { name: 'Dawn Cordial',  icon: '🌅', color: '#ffb3d9', text: 'Heal 20 HP, cleanse Weak/Vuln.' }
+};
+export const POTION_POOL = Object.keys(POTIONS);
 
 export const STARTER_DECK = ['strike', 'strike', 'strike', 'strike', 'guard', 'guard', 'guard', 'guard', 'kindle', 'flare'];
 export const REWARD_POOL = Object.keys(CARDS).filter(id => CARDS[id].rarity !== 'starter');
@@ -91,6 +107,9 @@ export const RELICS = {
   venomvial:  { name: 'Venom Vial',     icon: '🧪', text: 'Your Poison applies +2 extra stacks.' },
   combobell:  { name: 'Combo Bell',     icon: '🔔', text: 'Combo Burst deals +5 damage and heals 2.' },
   stunlens:   { name: 'Stasis Lens',    icon: '🔮', text: 'Stunned enemies also gain 2 Vulnerable.' },
-  dawnmantle: { name: 'Dawn Mantle',    icon: '🧣', text: 'Keep half your Block between turns.' }
+  dawnmantle: { name: 'Dawn Mantle',    icon: '🧣', text: 'Keep half your Block between turns.' },
+  // --- v4 relics -------------------------------------------------------------
+  surgelantern:{ name: 'Surge Lantern', icon: '☀', text: 'Lantern Surge charges 50% faster.' },
+  satchel:    { name: 'Alchemist Satchel', icon: '🎒', text: '+1 potion slot. Gain a potion now.' }
 };
 export const RELIC_POOL = Object.keys(RELICS);

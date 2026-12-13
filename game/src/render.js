@@ -478,6 +478,10 @@ export function drawEnemyPlate(ctx, e, x, y, targeted) {
   bar(ctx, x - bw / 2, plateY + 19, bw, 22, e.hp / e.maxHp,
       e.hp / e.maxHp < 0.3 ? '#e5484d' : '#d94f30', `♥ ${Math.max(0, e.hp)} / ${e.maxHp}`);
   const chips = [];
+  // v4 boss Phase 2 is a named mechanic, not just a pattern swap: the plate
+  // advertises it plus the Midnight Toll countdown (energy steal + Weak).
+  if (e.phase2) chips.push(['☠ PHASE 2', '#ff5a4d']);
+  if (e.phase2) chips.push([`⏳ Toll in ${Math.max(1, 2 - (e.toll || 0))}`, '#c9a7ff']);
   if (e.affix) chips.push([e.affix.label, '#ffc857']);
   if (e.block > 0) chips.push([`🛡 ${e.block}`, '#7ab8e8']);
   if (e.burn > 0) chips.push([`🔥 Burn ${e.burn}`, '#ff9a3d']);
@@ -486,12 +490,16 @@ export function drawEnemyPlate(ctx, e, x, y, targeted) {
   if (e.vuln > 0) chips.push([`💔 Vuln ${e.vuln}`, '#ff8ac2']);
   if (e.weak > 0) chips.push([`🌀 Weak ${e.weak}`, '#9b7bff']);
   if (e.strength > 0) chips.push([`💪 Str +${e.strength}`, '#ffd97a']);
-  // Two rows max so a fully-stacked boss never hides the hand below.
-  chips.slice(0, 8).forEach(([label2, color], i) => {
-    const row = Math.floor(i / 4), col = i % 4, inRow = Math.min(4, chips.length - row * 4);
-    const chipX = x - inRow * 52 + col * 104;
-    panel(ctx, chipX, plateY + 46 + row * 30, 98, 26, 'rgba(16,10,20,0.9)', color);
-    text(ctx, label2, chipX + 49, plateY + 60 + row * 30, 13.5, color, 'center', '700');
+  // Boss fits 5 chips per row (Phase 2 + Toll + statuses) so a fully-stacked
+  // boss stays in ONE row and never hides the hand below.
+  const perRow = e.def.boss ? 6 : 4;
+  const chipW = e.def.boss ? 86 : 94, chipStep = e.def.boss ? 90 : 98;
+  chips.slice(0, perRow * 2).forEach(([label2, color], i) => {
+    const row = Math.floor(i / perRow), col = i % perRow;
+    const inRow = Math.min(perRow, chips.length - row * perRow);
+    const chipX = x - inRow * chipStep / 2 + col * chipStep;
+    panel(ctx, chipX, plateY + 46 + row * 29, chipW, 25, 'rgba(16,10,20,0.9)', color);
+    text(ctx, label2, chipX + chipW / 2, plateY + 59 + row * 29, e.def.boss ? 12 : 13, color, 'center', '700');
   });
 }
 
@@ -578,14 +586,17 @@ export function drawHud(ctx, st) {
   bar(ctx, 58, 15, 196, 24, st.hp / st.maxHp, st.hp / st.maxHp < 0.3 ? '#e5484d' : '#c94f30',
       `♥ ${Math.max(0, st.hp)} / ${st.maxHp}`);
   if (st.block > 0) text(ctx, `🛡 ${st.block}`, 286, 28, 18, '#7ab8e8', 'left', '700');
-  text(ctx, `🪙 ${st.gold} gold`, 380, 28, 18, COLORS.gold, 'left', '700');
-  text(ctx, `🗼 Floor ${Math.min(st.floor + 1, 11)} / 11`, 520, 28, 18, COLORS.parchment, 'left', '700');
-  text(ctx, `🂠 Deck ${st.deck.length}`, 700, 28, 18, COLORS.parchment, 'left', '700');
+  text(ctx, `🪙 ${st.gold} gold`, 360, 28, 18, COLORS.gold, 'left', '700');
+  text(ctx, `🗼 Floor ${Math.min(st.floor + 1, 11)} / 11`, 498, 28, 18, COLORS.parchment, 'left', '700');
+  text(ctx, `🂠 Deck ${st.deck.length}`, 656, 28, 18, COLORS.parchment, 'left', '700');
+  // v4 potion belt count is always in the HUD; the bottles themselves are
+  // drawn (and clickable) on the combat screen.
+  if (st.potions) text(ctx, `🧪 Potions ${st.potions.length}/${st.maxPotions || 3}`, 758, 28, 17, '#a8e8c8', 'left', '700');
   if (st.ascension > 0) {
-    panel(ctx, 812, 12, 128, 30, 'rgba(80,18,28,0.92)', '#ff5a4d');
-    text(ctx, `🔥 ASCENSION ${st.ascension}`, 876, 28, 14.5, '#ffd9d4', 'center', '800');
+    panel(ctx, 892, 12, 128, 30, 'rgba(80,18,28,0.92)', '#ff5a4d');
+    text(ctx, `🔥 ASCENSION ${st.ascension}`, 956, 28, 14.5, '#ffd9d4', 'center', '800');
   }
-  text(ctx, `Seed ${st.seed}`, 1062, 28, 15, COLORS.dim, 'right', '600');
+  text(ctx, `Seed ${st.seed}`, 1148, 28, 15, COLORS.dim, 'right', '600');
   text(ctx, st.muted ? '🔇 M' : '🔊 M', 1236, 28, 16, COLORS.dim, 'right', '600');
   // Relic bar
   if (st.relics.length) {
@@ -618,7 +629,16 @@ export function drawEffects(ctx, effects) {
     const p = fx.age / fx.life;
     ctx.save();
     ctx.globalAlpha = Math.max(0, 1 - p);
-    if (fx.kind === 'slash') {
+    if (fx.kind === 'cardghost' && fx.inst) {
+      // v4 animated card play: the played card itself flies from the hand to
+      // its target, tilting and shrinking as the effect lands.
+      ctx.globalAlpha = p < 0.72 ? 0.95 : Math.max(0, (1 - p) / 0.28) * 0.95;
+      const gx = fx.x + (fx.tx - fx.x) * p;
+      const gy = fx.y + (fx.ty - fx.y) * p - Math.sin(p * Math.PI) * 90;
+      const gw = 132 - p * 34, gh = gw * 1.39;
+      drawCard(ctx, fx.inst, gx - gw / 2, gy - gh / 2, gw, gh,
+        { hover: true, angle: -0.22 + p * 0.5 });
+    } else if (fx.kind === 'slash') {
       ctx.translate(fx.x, fx.y); ctx.rotate(fx.angle || -0.7);
       ctx.strokeStyle = fx.color; ctx.lineCap = 'round';
       ctx.shadowColor = fx.color; ctx.shadowBlur = 18;
@@ -648,20 +668,6 @@ export function drawEffects(ctx, effects) {
     ctx.restore();
   }
   ctx.globalAlpha = 1;
-}
-
-// v3 combo meter: cards played this turn; every 3rd triggers a COMBO BURST.
-export function drawComboMeter(ctx, combo, x = 640, y = 470) {
-  if (!combo) return;
-  const pips = combo % 3 === 0 ? 3 : combo % 3;
-  panel(ctx, x - 118, y - 24, 236, 48, 'rgba(52,16,28,0.94)', '#ff8ac2');
-  text(ctx, `⚡ COMBO ×${combo}`, x - 28, y + 1, 21, '#ffd9ec', 'center', '800');
-  for (let i = 0; i < 3; i++) {
-    ctx.beginPath(); ctx.arc(x + 62 + i * 24, y, 8, 0, Math.PI * 2);
-    ctx.fillStyle = i < pips ? '#ff5a9d' : 'rgba(255,138,194,0.25)';
-    ctx.shadowColor = '#ff5a9d'; ctx.shadowBlur = i < pips ? 12 : 0; ctx.fill(); ctx.shadowBlur = 0;
-    ctx.strokeStyle = '#ffd9ec'; ctx.lineWidth = 1.5; ctx.stroke();
-  }
 }
 
 export function drawFloaters(ctx, floaters) {

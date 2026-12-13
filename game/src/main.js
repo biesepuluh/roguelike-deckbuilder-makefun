@@ -3,11 +3,12 @@
 // node map, fight card battles against readable enemy intents, draft a stronger
 // deck, collect rule-bending relics, and snuff out The Hollow Hour at the summit.
 import { W, H, COLORS, makeRng, clamp } from './config.js';
-import { CARDS, STARTER_DECK, REWARD_POOL, RELICS, RELIC_POOL, cardStats, rarityWeight } from './cards.js';
+import { CARDS, STARTER_DECK, REWARD_POOL, RELICS, RELIC_POOL, POTIONS, POTION_POOL,
+         cardStats, rarityWeight } from './cards.js';
 import { ENEMIES, ELITE_AFFIXES } from './enemies.js';
 import { generateMap, nodePos, NODE_INFO } from './map.js';
 import { drawBackground, drawKeeper, drawEnemy, drawEnemyPlate, drawCard, drawHud,
-         drawButton, drawFloaters, drawParticles, drawEffects, drawComboMeter,
+         drawButton, drawFloaters, drawParticles, drawEffects,
          panel, bar, text, rr } from './render.js';
 import { unlockAudio, toggleMute, isMuted, sfx } from './audio.js';
 
@@ -46,11 +47,14 @@ function newRun(seed, ascension = 0) {
     screen: 'title', seed, rng, muted: isMuted(), ascension,
     hp: 72, maxHp: 72, gold: 60, floor: 0, block: 0,
     deck: STARTER_DECK.map(id => ({ id, up: false })),
+    // v4: potion belt (3 slots, 4 with Alchemist Satchel) starts stocked.
+    potions: ['ember', 'iron'], maxPotions: 3,
     relics: [], map: generateMap(rng), currentId: null, pendingId: null,
     combat: null, reward: null, shop: null, restCard: null, event: null, treasure: null,
     message: '', messageT: 0, floaters: [], particles: [], effects: [], shake: 0, keeperFlash: 0,
     eggUsed: false, combatSeq: 0,
-    stats: { kills: 0, cardsPlayed: 0, damageDealt: 0, floorsCleared: 0, turns: 0, goldEarned: 0, bestCombo: 0 }
+    stats: { kills: 0, cardsPlayed: 0, damageDealt: 0, floorsCleared: 0, turns: 0, goldEarned: 0, bestCombo: 0,
+             potionsUsed: 0, novas: 0, fusions: 0 }
   };
   window.__emberfall = st;
   return st;
@@ -60,8 +64,64 @@ function gainRelic(id) {
   if (!id || hasRelic(id)) { st.gold += 50; return null; }
   st.relics.push(id);
   if (id === 'hourglass') { st.maxHp += 12; st.hp = Math.min(st.maxHp, st.hp + 12); }
+  if (id === 'satchel') { st.maxPotions = 4; gainPotion(); }
   sfx.relic();
   return id;
+}
+// v4: add a potion to the belt; a full belt converts it to 25 gold instead.
+function gainPotion(id = null) {
+  const pid = id || st.rng.pick(POTION_POOL);
+  if (st.potions.length >= st.maxPotions) { st.gold += 25; return null; }
+  st.potions.push(pid);
+  return pid;
+}
+// v4 LANTERN SURGE: charges as you play cards / take hits / burst combos.
+// At 100, press F (or click the meter) for DAWN NOVA — the keeper's ultimate.
+function gainSurge(amount) {
+  const c = st.combat;
+  if (!c) return;
+  const before = c.surge || 0;
+  c.surge = Math.min(100, before + amount * (hasRelic('surgelantern') ? 1.5 : 1));
+  if (before < 100 && c.surge >= 100) {
+    floater(640, 408, '☀ DAWN NOVA READY — press F!', '#ffd97a', 34);
+    sfx.relic();
+  }
+}
+function useSurge() {
+  const c = st.combat;
+  if (!c || c.busy || st.screen !== 'combat' || (c.surge || 0) < 100) return;
+  c.surge = 0; st.stats.novas++;
+  st.shake = Math.max(st.shake, 12);
+  floater(640, 372, '☀ DAWN NOVA!', '#ffe9bd', 52);
+  st.effects.push({ kind: 'ring', x: 640, y: 350, color: '#ffd97a', age: 0, life: 0.7 });
+  st.effects.push({ kind: 'ring', x: 215, y: 350, color: '#fff3c4', age: 0, life: 0.6 });
+  burst(640, 330, '#ffd97a', 46, 340);
+  sfx.surge();
+  st.block += 12; c.weak = 0; c.vuln = 0;
+  heal(10);
+  for (const e of c.enemies.filter(e => e.hp > 0)) damageEnemy(e, 18);
+  checkCombatEnd();
+}
+// v4 POTIONS: free actions (no Energy, combo chain untouched), combat only.
+function usePotion(idx) {
+  const c = st.combat;
+  if (!c || c.busy || st.screen !== 'combat') { toast('🧪 Potions can only be used in combat.'); return; }
+  const pid = st.potions[idx];
+  if (!pid) return;
+  st.potions.splice(idx, 1);
+  st.stats.potionsUsed++;
+  const p = POTIONS[pid];
+  floater(215, 210, `${p.icon} ${p.name}!`, p.color, 32);
+  burst(215, 300, p.color, 24, 220);
+  sfx.potion();
+  const alive = c.enemies.filter(e => e.hp > 0);
+  if (pid === 'ember') for (const e of alive) { damageEnemy(e, 12); if (e.hp > 0) e.burn += 3; }
+  else if (pid === 'iron') { st.block += 16; floater(215, 262, '🛡 +16', '#7ab8e8', 30); }
+  else if (pid === 'swift') { c.energy += 2; drawCards(2); floater(110, 540, '+2 Energy', '#ffc857', 28); }
+  else if (pid === 'venom') for (const e of alive) { e.poison = (e.poison || 0) + 8; floater(e.x, enemyFloaterY(e, 150), `☣ Poison ${e.poison}`, '#7be86a', 27); }
+  else if (pid === 'dawn') { c.weak = 0; c.vuln = 0; heal(20); }
+  gainSurge(8);
+  checkCombatEnd();
 }
 function randomRelic() {
   const pool = RELIC_POOL.filter(id => !hasRelic(id));
@@ -86,7 +146,7 @@ function makeEnemy(id, floor) {
   return {
     id, def, hp: maxHp, maxHp, block: 0, burn: 0, poison: 0, stun: 0, affix: null, vuln: 0, weak: 0, strength: 0,
     pattern, phase2Pattern: def.phase2 ? bake(def.phase2) : null,
-    intentIdx: 0, intent: pattern[0], phase2: false,
+    intentIdx: 0, intent: pattern[0], phase2: false, toll: 0,
     phaseSeed: st.rng.range(0, 10), flash: 0, shake: 0, x: 880, y: 322
   };
 }
@@ -126,7 +186,7 @@ function startCombat(node) {
     id: ++st.combatSeq, nodeType: node.type, enemies,
     drawPile: st.rng.shuffle(st.deck.map(c => ({ ...c }))),
     hand: [], discard: [], exhaust: [],
-    energy: 3, maxEnergy: 3, turn: 1, selected: -1, busy: false, combo: 0,
+    energy: 3, maxEnergy: 3, turn: 1, selected: -1, busy: false, combo: 0, surge: 20,
     strength: hasRelic('whetstone') ? 1 : 0, weak: 0, vuln: 0,
     banner: node.type === 'boss' ? '👑 THE HOLLOW HOUR — snuff out the final bell!'
       : node.type === 'elite' ? `💀 ELITE ${enemies[0].affix?.label || ''} — ${enemies[0].def.name.replace('ELITE · ', '')} guards a relic!`
@@ -171,9 +231,9 @@ function damageEnemy(e, raw, opts = {}) {
   }
   // Boss phase 2: the clock cracks open below half health.
   if (e.def.boss && !e.phase2 && e.hp > 0 && e.hp < e.maxHp / 2) {
-    e.phase2 = true; e.strength += 3;
+    e.phase2 = true; e.strength += 3; e.block += 12; e.toll = 0;
     e.pattern = e.phase2Pattern; e.intentIdx = 0; e.intent = e.pattern[0];
-    st.combat.banner = '☠ PHASE 2 — The Hollow Hour cracks open! +3 Strength!';
+    st.combat.banner = '☠ PHASE 2 — it cracks open! +3 Str, +12 Block, Midnight Toll begins!';
     st.combat.bannerT = 3;
     floater(e.x - 205, 205, 'PHASE 2!', '#ff5a4d', 44);
     burst(e.x, e.y - 60, '#ff5a2d', 42, 300); sfx.bigHit();
@@ -196,7 +256,7 @@ function damagePlayer(raw) {
   st.hp -= dealt;
   st.keeperFlash = 0.25;
   floater(215, 238, blocked && !dealt ? '🛡 blocked' : `-${dealt}`, dealt ? '#ff8a7a' : '#7ab8e8', dealt >= 16 ? 40 : 31);
-  if (dealt > 0) { sfx.hurt(); burst(215, 340, '#e5484d', 16); } else sfx.block();
+  if (dealt > 0) { sfx.hurt(); burst(215, 340, '#e5484d', 16); gainSurge(6 + dealt); } else sfx.block();
   if (st.hp <= 0 && hasRelic('phoenixegg') && !st.eggUsed) {
     st.eggUsed = true; st.hp = 15;
     toast('🥚 The Phoenix Egg cracks — you rise at 15 HP!');
@@ -224,7 +284,14 @@ function playCard(handIdx, targetIdx = -1) {
   // v3 COMBO: every card this turn builds the chain; every 3rd bursts.
   c.combo = (c.combo || 0) + 1;
   st.stats.bestCombo = Math.max(st.stats.bestCombo, c.combo);
+  gainSurge(10 + s.cost * 4);
   sfx.card();
+  // v4 animated card play: a ghost of the card flies hand → target.
+  const ghostPos = cardFanPositions(c.hand.length + 1)[handIdx] || { x: 565, y: 500 };
+  st.effects.push({ kind: 'cardghost', inst: { ...inst },
+    x: ghostPos.x + 75, y: ghostPos.y + 70,
+    tx: target ? target.x : s.aoe ? 880 : 215,
+    ty: target ? target.y - 30 : 330, age: 0, life: 0.55 });
   if (target) {
     st.effects.push({ kind: s.poison ? 'beam' : 'fireball', x: 300, y: 330, tx: target.x, ty: target.y - 30,
       color: s.poison ? '#7be86a' : s.stun ? '#b8a7ff' : '#ff8a3d', age: 0, life: 0.42 });
@@ -269,7 +336,8 @@ function playCard(handIdx, targetIdx = -1) {
   // COMBO BURST on every 3rd card: AoE damage that scales with the chain.
   if (c.combo % 3 === 0 && c.enemies.some(e => e.hp > 0)) {
     const burstDmg = 5 + c.combo + (hasRelic('combobell') ? 5 : 0);
-    floater(640, 420, `⚡ COMBO ×${c.combo} BURST!`, '#ff8ac2', 42);
+    gainSurge(15);
+    floater(640, 392, `⚡ COMBO ×${c.combo} BURST!`, '#ff8ac2', 42);
     st.effects.push({ kind: 'ring', x: 640, y: 380, color: '#ff5a9d', age: 0, life: 0.55 });
     st.shake = Math.max(st.shake, 7);
     sfx.combo(c.combo);
@@ -294,6 +362,8 @@ function checkCombatEnd() {
       gold,
       cards: st.rng.sample(REWARD_POOL, 3, rarityWeight).map(id => ({ id, up: st.rng.chance(0.12) })),
       relic: c.nodeType === 'elite' ? gainRelic(randomRelic()) : null,
+      // v4: elites always drop a potion; normal fights drop one 35% of the time.
+      potion: (c.nodeType === 'elite' || st.rng.chance(0.35)) ? gainPotion() : null,
       elite: c.nodeType === 'elite'
     };
     st.screen = 'reward';
@@ -358,6 +428,17 @@ async function endTurn() {
       c.weak += intent.amt; c.vuln += 1;
       floater(215, 238, '🌀 Weakened!', '#c9a7ff', 28); sfx.burn();
     }
+    // v4 MIDNIGHT TOLL: every 2nd Phase-2 turn the boss tolls — you lose
+    // 1 Energy next turn and gain Weak, it gains 8 Block. Race it or Stun it.
+    if (e.phase2 && e.hp > 0) {
+      e.toll = (e.toll || 0) + 1;
+      if (e.toll >= 2) {
+        e.toll = 0; e.block += 8;
+        c.energyPenalty = (c.energyPenalty || 0) + 1; c.weak += 1;
+        floater(e.x, enemyFloaterY(e, 176), '⏳ MIDNIGHT TOLL! −1 Energy next turn', '#c9a7ff', 28);
+        sfx.stun();
+      }
+    }
     e.intentIdx = (e.intentIdx + 1) % e.pattern.length;
     e.intent = e.pattern[e.intentIdx];
     await sleep(520);
@@ -369,7 +450,10 @@ async function endTurn() {
   st.block = hasRelic('dawnmantle') ? Math.floor(st.block / 2) : 0;
   c.combo = 0;
   c.turn++; st.stats.turns++;
-  c.energy = c.maxEnergy;
+  gainSurge(5);
+  c.energy = Math.max(0, c.maxEnergy - (c.energyPenalty || 0));
+  if (c.energyPenalty) toast('⏳ Midnight Toll stole 1 Energy this turn!');
+  c.energyPenalty = 0;
   drawCards(5);
   c.busy = false;
 }
@@ -410,6 +494,24 @@ function removeBasic() {
   const idx = st.deck.findIndex(c => c.id === 'strike' || c.id === 'guard');
   if (idx >= 0) { toast(`Removed ${CARDS[st.deck[idx].id].name} from your deck.`); st.deck.splice(idx, 1); }
 }
+// v4 FUSION FORGE (shop): melt two basic cards into one upgraded rare.
+// Preview is deterministic (first two basics) so the shop can show the deal.
+function fusionPreview() {
+  const basics = st.deck.filter(c => CARDS[c.id].rarity === 'starter' || CARDS[c.id].rarity === 'common');
+  return basics.length >= 2 ? [basics[0], basics[1]] : null;
+}
+function fuseCards() {
+  const pair = fusionPreview();
+  if (!pair) { toast('🔥 Fusion needs 2 basic cards in your deck.'); return false; }
+  for (const inst of pair) st.deck.splice(st.deck.indexOf(inst), 1);
+  const rareId = st.rng.pick(REWARD_POOL.filter(i => CARDS[i].rarity === 'rare'));
+  st.deck.push({ id: rareId, up: true });
+  st.stats.fusions++;
+  toast(`🔥 FUSION! ${CARDS[pair[0].id].name} + ${CARDS[pair[1].id].name} → ${CARDS[rareId].name} + !`);
+  burst(640, 360, '#ff8a3d', 36, 280);
+  sfx.fusion();
+  return true;
+}
 
 function enterNode(node) {
   st.pendingId = node.id;
@@ -430,11 +532,14 @@ function enterNode(node) {
       relics: st.rng.sample(RELIC_POOL.filter(id => !hasRelic(id)), 2).map(id => ({
         id, sold: false, price: Math.round(135 * discount)
       })),
-      healPrice: Math.round(42 * discount), removePrice: Math.round(60 * discount)
+      healPrice: Math.round(42 * discount), removePrice: Math.round(60 * discount),
+      // v4: one potion on the shelf + the Fusion Forge service.
+      potion: { id: st.rng.pick(POTION_POOL), sold: false, price: Math.round(48 * discount) },
+      fusionPrice: Math.round(75 * discount)
     };
     st.screen = 'shop';
   } else if (node.type === 'treasure') {
-    st.treasure = { relic: randomRelic(), gold: st.rng.int(35, 65), claimed: false };
+    st.treasure = { relic: randomRelic(), gold: st.rng.int(35, 65), potion: st.rng.pick(POTION_POOL), claimed: false };
     st.screen = 'treasure';
   } else if (node.type === 'event') {
     st.event = st.rng.pick(EVENTS);
@@ -462,15 +567,16 @@ function drawTitle() {
   drawEnemy(ctx, deco, 1015, 395, time);
   text(ctx, 'EMBERFALL DECK', 640, 104, 78, '#ffe9bd', 'center', '800');
   text(ctx, '🔥  Climb the collapsing clocktower. Draft your deck. Snuff out The Hollow Hour.  🔥', 640, 156, 20, COLORS.gold, 'center', '700');
-  panel(ctx, 375, 192, 530, 212);
+  panel(ctx, 360, 186, 560, 224);
   const lines = [
     '🗺  Branching 10-floor tower: elites, shops, events',
-    '🃏  28 cards · 16 relics · 12 enemies · read intents ⚔ ☠',
+    '🃏  32 cards · 18 relics · 12 enemies · read intents ⚔ ☠',
     '⚡  COMBO: every 3rd card bursts for AoE damage',
-    '🔥☣💫  Stack Burn, Poison & Stun — skip boss moves!',
-    '👑  Elite affixes + boss Phase 2 below half HP'
+    '🧪  Potion belt (Z/X/C) + ☀ DAWN NOVA ultimate (F)',
+    '🔥  Fuse two basics into an upgraded rare at the shop',
+    '👑  Elite affixes + boss Phase 2: beware the Midnight Toll'
   ];
-  lines.forEach((l, i) => text(ctx, l, 640, 230 + i * 35, 18.5, COLORS.parchment, 'center', '600'));
+  lines.forEach((l, i) => text(ctx, l, 640, 218 + i * 33, 18.5, COLORS.parchment, 'center', '600'));
   addButton(465, 432, 350, 66, '▶  BEGIN THE CLIMB', () => { st.screen = 'map'; sfx.select(); },
     { accent: true, size: 23, sub: `seed ${st.seed} · HP 72 · 60 gold${st.ascension ? ` · Ascension ${st.ascension}` : ''}` });
   // v3 meta: Ascension difficulty ladder + Daily Run (same tower for everyone today).
@@ -485,7 +591,7 @@ function drawTitle() {
     st.screen = 'map'; sfx.relic();
     toast(`📅 Daily tower — seed ${dailySeed}. Same climb for everyone today!`);
   }, { size: 19, sub: 'one seeded tower per day' });
-  text(ctx, 'Click cards to play · 1–5 play card · E / Enter end turn · M mute · fully offline', 640, 612, 16, COLORS.dim, 'center', '600');
+  text(ctx, 'Click cards to play · 1–5 play card · Z/X/C potions · F Dawn Nova · E end turn · M mute', 640, 612, 16, COLORS.dim, 'center', '600');
   text(ctx, 'A roguelike deckbuilder — every run a new tower, every deck your own.', 640, 642, 16, COLORS.dim, 'center', '600');
 }
 
@@ -568,17 +674,44 @@ function drawMap() {
   Object.values(NODE_INFO).forEach((info, i) => {
     text(ctx, `${info.icon}  ${info.label}`, 1046, 208 + i * 30, 16.5, COLORS.parchment, 'left', '600');
   });
+  // v4 systems legend under the node legend.
+  panel(ctx, 1020, 418, 224, 148, 'rgba(16,10,22,0.88)');
+  text(ctx, 'YOUR ARSENAL', 1132, 442, 15, COLORS.gold, 'center', '800');
+  const arsenal = [
+    `🧪 Potions ${st.potions.length}/${st.maxPotions} — Z/X/C`,
+    '☀ Surge → DAWN NOVA — F',
+    '⚡ Combo burst every 3rd card',
+    '🔥 Fuse 2 basics → rare +'
+  ];
+  arsenal.forEach((l, i) => text(ctx, l, 1036, 472 + i * 26, 14.5, COLORS.parchment, 'left', '600'));
+  // v4 expedition panel (left of the board): run state + one honest tip.
+  panel(ctx, 24, 238, 228, 252, 'rgba(16,10,22,0.88)');
+  text(ctx, '🏮 EXPEDITION', 138, 264, 16, COLORS.gold, 'center', '800');
+  const tip = st.hp < st.maxHp * 0.35 ? '⚠ Low HP — find Rest/Shop!'
+    : st.gold >= 140 ? '🪙 Rich — try Shop Fusion!'
+    : st.potions.length === 0 ? '🧪 Belt empty — hunt elites!'
+    : '👑 Save Surge for the boss.';
+  const rows = [
+    `♥ HP ${st.hp} / ${st.maxHp}`,
+    `🪙 Gold ${st.gold} · 🂠 Deck ${st.deck.length}`,
+    `🏺 Relics ${st.relics.length} · 🧪 Potions ${st.potions.length}/${st.maxPotions}`,
+    `🗼 Floor ${Math.min(st.floor + 1, 11)} of 11${st.ascension ? ` · 🔥 Asc ${st.ascension}` : ''}`,
+    `💀 Snuffed ${st.stats.kills} · ⚡ Best combo ×${st.stats.bestCombo || 0}`
+  ];
+  rows.forEach((l, i) => text(ctx, l, 40, 298 + i * 28, 15, COLORS.parchment, 'left', '600'));
+  panel(ctx, 36, 436, 204, 42, 'rgba(52,30,10,0.92)', COLORS.gold);
+  text(ctx, tip, 138, 458, 13.5, '#ffe9bd', 'center', '700');
 }
 
 function cardFanPositions(n) {
-  // v3: bigger 150px cards at 152px spacing — no overlap, names fully readable,
-  // outer cards still clear the keeper plate (left) and END TURN (right).
+  // v4: flatter, higher fan — 150px cards at 152px spacing, no overlap, and
+  // even the outer cards end at y=710 so rules text is never clipped.
   const spacing = n <= 5 ? 152 : Math.max(104, 720 / n);
   const startX = 640 - ((n - 1) * spacing) / 2;
   return Array.from({ length: n }, (_, i) => ({
     x: startX + i * spacing - 75,
-    y: 502 + Math.abs(i - (n - 1) / 2) * 7,
-    angle: (i - (n - 1) / 2) * 0.03
+    y: 494 + Math.abs(i - (n - 1) / 2) * 4,
+    angle: (i - (n - 1) / 2) * 0.018
   }));
 }
 
@@ -600,6 +733,32 @@ function drawCombat() {
     text(ctx, label, 215, 556 + i * 30, 14.5, color, 'center', '700');
   });
 
+  // v4 POTION BELT (top-left, under the relic bar): click a bottle or press
+  // Z / X / C / V. Free action — no Energy cost, combo chain untouched.
+  {
+    const slotW = st.maxPotions > 3 ? 42 : 54;
+    panel(ctx, 14, 164, 22 + slotW * st.maxPotions, 82, 'rgba(14,20,18,0.92)', '#43c6ac');
+    text(ctx, '🧪 POTIONS — free action', 24, 180, 13.5, '#a8e8c8', 'left', '800');
+    for (let i = 0; i < st.maxPotions; i++) {
+      const sx = 22 + i * slotW, pid = st.potions[i];
+      const hover = pid && mouse.x >= sx && mouse.x <= sx + slotW - 6 && mouse.y >= 190 && mouse.y <= 240;
+      panel(ctx, sx, 190, slotW - 6, 50, pid ? 'rgba(24,34,28,0.95)' : 'rgba(20,16,26,0.7)',
+            pid ? POTIONS[pid].color : 'rgba(150,140,160,0.4)');
+      if (pid) {
+        text(ctx, POTIONS[pid].icon, sx + (slotW - 6) / 2, 206, 22, '#fff', 'center', '400');
+        text(ctx, `${POTIONS[pid].name.split(' ')[0]} ${'ZXCV'[i]}`, sx + (slotW - 6) / 2, 228, 11, POTIONS[pid].color, 'center', '800');
+        buttons.push({ x: sx, y: 190, w: slotW - 6, h: 50, invisible: true, action: () => usePotion(i) });
+        if (hover) {
+          panel(ctx, 14, 252, 272, 52, 'rgba(14,20,18,0.96)', POTIONS[pid].color);
+          text(ctx, `${POTIONS[pid].icon} ${POTIONS[pid].name} [${'ZXCV'[i]}]`, 28, 268, 15, '#ffe9bd', 'left', '800');
+          text(ctx, POTIONS[pid].text, 28, 290, 13.5, COLORS.parchment, 'left', '600');
+        }
+      } else {
+        text(ctx, '·', sx + (slotW - 6) / 2, 214, 22, 'rgba(180,170,190,0.5)', 'center', '700');
+      }
+    }
+  }
+
   for (const e of c.enemies) {
     if (e.hp <= 0) continue;
     const targeted = c.selected >= 0 && cardStats(c.hand[c.selected]).target === 'enemy';
@@ -619,14 +778,37 @@ function drawCombat() {
     text(ctx, c.banner, 640, 84, 21, '#ffe9bd', 'center', '800');
   }
   if (!st.coverTitle) text(ctx, `Turn ${c.turn}`, 640, c.bannerT > 0 ? 122 : 84, 16, COLORS.dim, 'center', '700');
-  // v3 combo meter above the hand, left of the enemy plates.
-  if (c.combo > 0) drawComboMeter(ctx, c.combo, 470, 468);
-  // Cover staging only: big title + tagline ribbon over the boss fight,
-  // ending at x=860 so the boss intent plate (x>=880) stays fully visible.
+  // v4 combined COMBO + LANTERN SURGE meter above the hand. Surge fills as
+  // you play cards / take hits / burst combos; at 100% click it or press F
+  // for DAWN NOVA (18 AoE + heal 10 + 12 Block + cleanse).
+  {
+    const surge = Math.floor(c.surge || 0), ready = surge >= 100;
+    panel(ctx, 300, 416, 440, 50, ready ? 'rgba(74,44,8,0.96)' : 'rgba(40,14,26,0.94)',
+          ready ? '#ffd97a' : '#ff8ac2');
+    text(ctx, `⚡ COMBO ×${c.combo || 0}`, 318, 434, 19, '#ffd9ec', 'left', '800');
+    text(ctx, 'burst every 3rd card', 318, 454, 12, COLORS.dim, 'left', '600');
+    const pips = c.combo && c.combo % 3 === 0 ? 3 : (c.combo || 0) % 3;
+    for (let i = 0; i < 3; i++) {
+      ctx.beginPath(); ctx.arc(452 + i * 23, 441, 8, 0, Math.PI * 2);
+      ctx.fillStyle = i < pips ? '#ff5a9d' : 'rgba(255,138,194,0.25)';
+      ctx.shadowColor = '#ff5a9d'; ctx.shadowBlur = i < pips ? 12 : 0; ctx.fill(); ctx.shadowBlur = 0;
+      ctx.strokeStyle = '#ffd9ec'; ctx.lineWidth = 1.5; ctx.stroke();
+    }
+    ctx.strokeStyle = 'rgba(255,217,122,0.4)'; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.moveTo(528, 424); ctx.lineTo(528, 458); ctx.stroke();
+    text(ctx, ready ? '☀ DAWN NOVA READY [F]' : `☀ SURGE ${surge}%`, 542, 434, 17,
+         ready ? '#ffe9bd' : COLORS.gold, 'left', '800');
+    bar(ctx, 542, 447, 182, 13, surge / 100, '#f2a63d', '');
+    buttons.push({ x: 528, y: 416, w: 212, h: 50, invisible: true,
+      disabled: !ready, action: () => useSurge() });
+  }
+  // Cover staging only: title ribbon over the boss fight, starting right of
+  // the relic bar (ends x=282) and ending at x=860 so the boss intent plate
+  // stays fully visible.
   if (st.coverTitle) {
-    panel(ctx, 235, 58, 625, 92, 'rgba(18,8,18,0.9)', COLORS.gold);
-    text(ctx, '🔥 EMBERFALL DECK 🔥', 547, 92, 43, '#ffe9bd', 'center', '800');
-    text(ctx, 'Draft. Combo. Poison. Stun the Hollow Hour.', 547, 130, 19, COLORS.gold, 'center', '700');
+    panel(ctx, 322, 58, 538, 88, 'rgba(18,8,18,0.9)', COLORS.gold);
+    text(ctx, '🔥 EMBERFALL DECK 🔥', 591, 90, 40, '#ffe9bd', 'center', '800');
+    text(ctx, '32 cards · Potions · Combo · ☀ Dawn Nova', 591, 126, 18.5, COLORS.gold, 'center', '700');
   }
 
   // Energy orb + piles
@@ -663,8 +845,20 @@ function drawCombat() {
   }
   if (c.selected >= 0) {
     const s = cardStats(c.hand[c.selected]);
-    panel(ctx, 440, 452, 400, 42, 'rgba(30,12,20,0.92)', '#ffd97a');
-    text(ctx, `🎯 ${s.name} — click a target enemy (Esc to cancel)`, 640, 474, 17, '#ffe9bd', 'center', '700');
+    // v4 damage preview vs the first living enemy (Strength/Weak/Vuln/Execute
+    // included) so targeting is an informed decision, lethal included.
+    const tgt = c.enemies.find(e => e.hp > 0);
+    let preview = '';
+    if (tgt && s.dmg) {
+      let raw = s.dmg + c.strength + (s.burnBonus ? s.burnBonus * tgt.burn : 0)
+        + (s.execute && tgt.hp < tgt.maxHp / 2 ? s.execute : 0);
+      if (c.weak > 0) raw = Math.floor(raw * 0.75);
+      if (tgt.vuln > 0) raw = Math.floor(raw * 1.5);
+      const total = raw * (s.hits || 1);
+      preview = ` · ≈${total} dmg${total - tgt.block >= tgt.hp ? ' ☠ LETHAL!' : ''}`;
+    }
+    panel(ctx, 420, 362, 440, 42, 'rgba(30,12,20,0.92)', '#ffd97a');
+    text(ctx, `🎯 ${s.name}${preview} — click target (Esc)`, 640, 384, 17, '#ffe9bd', 'center', '700');
   }
   addButton(1082, 584, 172, 62, c.busy ? '⏳ ENEMY TURN…' : 'END TURN ⏭',
     () => endTurn(), { accent: !c.busy, disabled: c.busy, size: 20, sub: 'E / Enter' });
@@ -684,23 +878,38 @@ function clickCard(i) {
 function drawReward() {
   drawBackground(ctx, time, 'combat');
   drawHud(ctx, st);
-  titleBlock(st.reward.elite ? 'ELITE SNUFFED!' : 'VICTORY!', `💀 +${st.reward.gold} gold earned · choose 1 card to add to your deck`, 116);
+  titleBlock(st.reward.elite ? 'ELITE SNUFFED!' : 'VICTORY!', `💀 +${st.reward.gold} gold earned · choose 1 card to add to your deck`, 104);
   if (st.reward.relic) {
     const r = RELICS[st.reward.relic];
-    panel(ctx, 390, 168, 500, 54, 'rgba(46,30,10,0.94)', COLORS.gold);
-    text(ctx, `🏺 Relic gained: ${r.icon} ${r.name} — ${r.text}`, 640, 196, 17, '#ffe9bd', 'center', '700');
+    panel(ctx, 320, 144, 640, 48, 'rgba(46,30,10,0.94)', COLORS.gold);
+    text(ctx, `🏺 Relic gained: ${r.icon} ${r.name} — ${r.text}`, 640, 169, 16, '#ffe9bd', 'center', '700');
+  }
+  if (st.reward.potion) {
+    const p = POTIONS[st.reward.potion];
+    panel(ctx, 340, 198, 600, 44, 'rgba(14,34,26,0.94)', p.color);
+    text(ctx, `🧪 Potion gained: ${p.icon} ${p.name} — ${p.text}`, 640, 221, 15, '#d8f5e4', 'center', '700');
   }
   st.reward.cards.forEach((inst, i) => {
-    const x = 640 + (i - 1) * 232 - 92, y = 248;
+    const x = 640 + (i - 1) * 232 - 92, y = 256;
     const hover = mouse.x >= x && mouse.x <= x + 184 && mouse.y >= y && mouse.y <= y + 256;
     drawCard(ctx, inst, x, y - (hover ? 14 : 0), 184, 256, { hover });
+    // v4 archetype tag + upgrade preview under each offer.
+    const s = cardStats(inst), su = cardStats({ id: inst.id, up: true });
+    const tag = s.poison ? '☣ POISON build' : s.stun ? '💫 STUN control' : s.execute ? '🌙 EXECUTE finisher'
+      : s.burn ? '🔥 BURN build' : s.aoe ? '💥 AoE clear' : s.block && !s.dmg ? '🛡 DEFENSE' : '⚔ DAMAGE';
+    const deltas = ['dmg', 'block', 'burn', 'heal', 'poison'].filter(k => su[k] > s[k])
+      .map(k => `${k} ${s[k]}→${su[k]}`).join(' · ');
+    panel(ctx, x + 12, y + 262, 160, 40, 'rgba(16,10,22,0.9)', 'rgba(242,182,79,0.5)');
+    text(ctx, tag, x + 92, y + 275, 13.5, '#ffe9bd', 'center', '800');
+    text(ctx, inst.up ? '⬆ already upgraded +' : deltas ? `⬆+ ${deltas}` : '⬆+ version available',
+         x + 92, y + 293, 12, COLORS.dim, 'center', '600');
     buttons.push({ x, y: y - 14, w: 184, h: 256, invisible: true, action: () => {
       st.deck.push({ ...inst });
       toast(`🂠 Added ${CARDS[inst.id].name}${inst.up ? ' +' : ''} to your deck (${st.deck.length} cards).`);
       sfx.card(); completeNode();
     }});
   });
-  addButton(545, 548, 190, 54, 'Skip card ⏭', () => completeNode(), { size: 18 });
+  addButton(545, 572, 190, 50, 'Skip card ⏭', () => completeNode(), { size: 18 });
   text(ctx, `Deck: ${st.deck.length} cards · HP ${st.hp}/${st.maxHp} · 🪙 ${st.gold}`, 640, 640, 17, COLORS.dim, 'center', '700');
 }
 
@@ -708,8 +917,16 @@ function drawRest() {
   drawBackground(ctx, time, 'map');
   drawHud(ctx, st);
   titleBlock('🔥 Campfire Rest', 'The gears pause. Your lantern steadies. Choose one:', 130);
-  text(ctx, '🔥', 640, 300, 120, '#fff', 'center', '400');
+  text(ctx, '🔥', 640, 292, 110, '#fff', 'center', '400');
   burstFlames();
+  // v4 upgrade preview: exact before → after numbers for the offered card.
+  if (st.restCard) {
+    const s = cardStats(st.restCard), su = cardStats({ id: st.restCard.id, up: true });
+    const deltas = ['dmg', 'block', 'burn', 'heal', 'poison'].filter(k => su[k] > s[k])
+      .map(k => `${k} ${s[k]} → ${su[k]}`).join(' · ') || 'stronger numbers';
+    panel(ctx, 420, 356, 440, 50, 'rgba(24,14,26,0.92)', COLORS.gold);
+    text(ctx, `⬆ Upgrade preview: ${CARDS[st.restCard.id].name} +  (${deltas})`, 640, 382, 17, '#ffe9bd', 'center', '700');
+  }
   addButton(330, 430, 290, 76, '❤ Rest & Heal', () => { heal(Math.round(st.maxHp * 0.3)); completeNode(); },
     { accent: true, size: 21, sub: `heal ${Math.round(st.maxHp * 0.3)} HP (30%)` });
   const up = st.restCard;
@@ -738,6 +955,30 @@ function drawShop() {
   drawEnemy(ctx, merchant, 118, 252, time);
   text(ctx, '🦋 Moth Merchant', 118, 352, 16, COLORS.gold, 'center', '700');
   titleBlock('The Moth Merchant', `"Shiny cards, keeper. Shiny relics. No refunds."  ·  You have 🪙 ${st.gold}`, 104);
+  // v4 potion shelf under the merchant.
+  if (st.shop.potion) {
+    const offer = st.shop.potion, p = POTIONS[offer.id];
+    panel(ctx, 14, 376, 196, 152, 'rgba(14,28,22,0.94)', offer.sold ? '#554a63' : p.color);
+    text(ctx, '🧪 POTION SHELF', 112, 394, 14, '#a8e8c8', 'center', '800');
+    text(ctx, p.icon, 112, 418, 32, '#fff', 'center', '400');
+    text(ctx, p.name, 112, 440, 15.5, '#ffe9bd', 'center', '700');
+    // Wrap the potion rules to the shelf width (max 2 lines).
+    ctx.font = "600 12px Georgia, serif";
+    const pWords = p.text.split(' '); let pLine = '', pLy = 456;
+    for (const w of pWords) {
+      if (ctx.measureText(pLine + ' ' + w).width > 178 && pLine) {
+        text(ctx, pLine, 112, pLy, 12, COLORS.dim, 'center', '600'); pLy += 14; pLine = w;
+      } else pLine = pLine ? pLine + ' ' + w : w;
+    }
+    if (pLine) text(ctx, pLine, 112, pLy, 12, COLORS.dim, 'center', '600');
+    addButton(38, 486, 148, 34, offer.sold ? 'Sold' : `🪙 ${offer.price} — Buy`, () => {
+      if (offer.sold || st.gold < offer.price) { toast('Not enough gold.'); return; }
+      if (st.potions.length >= st.maxPotions) { toast('🧪 Potion belt is full!'); return; }
+      st.gold -= offer.price; offer.sold = true;
+      gainPotion(offer.id); sfx.potion();
+      toast(`🧪 Added ${p.icon} ${p.name} to your belt (${st.potions.length}/${st.maxPotions}).`);
+    }, { size: 15, disabled: offer.sold || st.gold < offer.price });
+  }
   st.shop.cards.forEach((offer, i) => {
     const x = 300 + i * 250 - 82, y = 196;
     drawCard(ctx, offer, x, y, 164, 228, { dim: offer.sold, playable: st.gold >= offer.price && !offer.sold });
@@ -768,14 +1009,25 @@ function drawShop() {
       gainRelic(offer.id); toast(`🏺 Gained ${r.icon} ${r.name}!`);
     }, { size: 16, disabled: offer.sold || st.gold < offer.price });
   });
-  addButton(216, 560, 250, 58, `❤ Heal 18 HP`, () => {
+  addButton(206, 560, 200, 58, `❤ Heal 18 HP`, () => {
     if (st.gold < st.shop.healPrice) { toast('Not enough gold.'); return; }
     st.gold -= st.shop.healPrice; heal(18);
   }, { size: 18, sub: `🪙 ${st.shop.healPrice}`, disabled: st.gold < st.shop.healPrice || st.hp >= st.maxHp });
-  addButton(496, 560, 290, 58, '🗑 Remove a basic card', () => {
+  addButton(418, 560, 240, 58, '🗑 Remove a basic', () => {
     if (st.gold < st.shop.removePrice) { toast('Not enough gold.'); return; }
     st.gold -= st.shop.removePrice; removeBasic(); sfx.coin();
-  }, { size: 18, sub: `🪙 ${st.shop.removePrice} · thinner deck, better draws`, disabled: st.gold < st.shop.removePrice });
+  }, { size: 18, sub: `🪙 ${st.shop.removePrice} · thinner deck`, disabled: st.gold < st.shop.removePrice });
+  // v4 FUSION FORGE: melt the two previewed basics into an upgraded rare.
+  const pair = fusionPreview();
+  addButton(670, 560, 252, 58,
+    pair ? `🔥 Fuse ${CARDS[pair[0].id].name.split(' ')[0]} + ${CARDS[pair[1].id].name.split(' ')[0]}` : '🔥 Fusion Forge', () => {
+    if (!pair || st.gold < st.shop.fusionPrice) { toast('Fusion needs 2 basics + gold.'); return; }
+    st.gold -= st.shop.fusionPrice;
+    if (!fuseCards()) st.gold += st.shop.fusionPrice;
+  }, { size: 18, accent: !!pair && st.gold >= st.shop.fusionPrice,
+       sub: pair ? `melt 2 basics → upgraded rare · 🪙 ${st.shop.fusionPrice}`
+                 : 'needs 2 basic cards',
+       disabled: !pair || st.gold < st.shop.fusionPrice });
   addButton(1010, 560, 190, 58, 'Leave shop ⏭', () => completeNode(), { accent: true, size: 18 });
 }
 
@@ -804,10 +1056,12 @@ function drawTreasure() {
   text(ctx, '🎁', 640, 320, 150, '#fff', 'center', '400');
   const t = st.treasure;
   const label = t.relic ? `Claim ${RELICS[t.relic].icon} ${RELICS[t.relic].name} + 🪙 ${t.gold}` : `Claim 🪙 ${t.gold + 50}`;
-  if (t.relic) text(ctx, RELICS[t.relic].text, 640, 440, 19, COLORS.gold, 'center', '700');
+  if (t.relic) text(ctx, RELICS[t.relic].text, 640, 432, 19, COLORS.gold, 'center', '700');
+  if (t.potion) text(ctx, `🧪 plus ${POTIONS[t.potion].icon} ${POTIONS[t.potion].name} for your belt`, 640, 462, 17, '#a8e8c8', 'center', '700');
   addButton(440, 486, 400, 62, label, () => {
     st.gold += t.gold; st.stats.goldEarned += t.gold;
     if (t.relic) gainRelic(t.relic);
+    if (t.potion) gainPotion(t.potion);
     sfx.coin(); completeNode();
   }, { accent: true, size: 20 });
 }
@@ -819,14 +1073,15 @@ function drawEnd(victory) {
   titleBlock(victory ? '🌅 DAWN BREAKS — YOU WIN!' : '🕯 THE LANTERN GOES OUT',
     victory ? 'The Hollow Hour is snuffed. The tower clock ticks toward morning again.'
             : `Your light faded on floor ${st.floor + 1}. The tower keeps your deck… this time.`, 132);
-  panel(ctx, 440, 428, 400, 168);
+  panel(ctx, 420, 420, 440, 186);
   const rows = [
     `Seed ${st.seed} · Floors cleared ${st.stats.floorsCleared}`,
     `Enemies snuffed ${st.stats.kills} · Cards played ${st.stats.cardsPlayed}`,
     `Damage dealt ${st.stats.damageDealt} · Gold earned ${st.stats.goldEarned}`,
-    `Final deck ${st.deck.length} cards · Relics ${st.relics.length} · Best combo ×${st.stats.bestCombo || 0}${st.ascension ? ` · Ascension ${st.ascension}` : ''}`
+    `Final deck ${st.deck.length} cards · Relics ${st.relics.length} · Best combo ×${st.stats.bestCombo || 0}${st.ascension ? ` · Ascension ${st.ascension}` : ''}`,
+    `🧪 Potions used ${st.stats.potionsUsed || 0} · ☀ Dawn Novas ${st.stats.novas || 0} · 🔥 Fusions ${st.stats.fusions || 0}`
   ];
-  rows.forEach((r, i) => text(ctx, r, 640, 466 + i * 34, 18, COLORS.parchment, 'center', '600'));
+  rows.forEach((r, i) => text(ctx, r, 640, 452 + i * 32, 17.5, COLORS.parchment, 'center', '600'));
   addButton(495, 622, 290, 58, '🔁 New run (new seed)', () => {
     newRun(Math.floor(Math.random() * 900000) + 1000, st.ascension);
     st.screen = 'map'; sfx.select();
@@ -835,8 +1090,9 @@ function drawEnd(victory) {
 
 // ---------------------------------------------------------------- shot mode
 // Deterministic staged states for screenshots: ?shot=cover|map|reward|shop&seed=7
-// v3 cover = the single most dramatic frame: Phase-2 boss, combo burst mid-flight,
-// Burn+Poison+Vulnerable stacked, HEAVY intent telegraphed, title ribbon on top.
+// v4 cover = the single most dramatic frame: Phase-2 boss (Midnight Toll
+// ticking), combo burst + Dawn Nova ready, potion belt stocked, a card ghost
+// mid-flight, Burn+Poison+Vulnerable stacked, HEAVY intent, title ribbon.
 function setupShot(kind, seed) {
   newRun(seed, kind === 'cover' || kind === 'map' ? 2 : 0);
   st.floaters = []; st.particles = []; st.effects = [];
@@ -850,7 +1106,7 @@ function setupShot(kind, seed) {
       drawPile: Array.from({ length: 7 }, () => ({ id: 'strike', up: false })),
       hand: handIds.map(h => typeof h === 'string' ? { id: h, up: false } : h),
       discard: [{ id: 'guard', up: false }, { id: 'strike', up: false }], exhaust: [],
-      energy: 3, maxEnergy: 3, turn: 3, selected: -1, busy: false, combo: 0,
+      energy: 3, maxEnergy: 3, turn: 3, selected: -1, busy: false, combo: 0, surge: 20,
       strength: 1, weak: 0, vuln: 0, banner: '', bannerT: 0
     };
     st.screen = 'combat';
@@ -858,30 +1114,35 @@ function setupShot(kind, seed) {
   };
   if (kind === 'cover') {
     // THE cover frame: Phase-2 boss at Ascension 2, combo burst landing,
-    // Burn+Poison+Vulnerable stacked, title ribbon, five relics, rare hand.
+    // Dawn Nova ready, potion belt full, card ghost mid-flight, five relics.
     st.floor = 10; st.hp = 47; st.maxHp = 84; st.gold = 238; st.block = 14;
     st.coverTitle = true; st.hideRelicNames = true;
-    st.relics = ['brasskey', 'oilheart', 'venomvial', 'combobell', 'phoenixegg'];
+    st.relics = ['brasskey', 'oilheart', 'venomvial', 'combobell', 'surgelantern'];
+    st.potions = ['ember', 'iron', 'swift'];
     st.deck = Array.from({ length: 19 }, () => ({ id: 'strike', up: false }));
     stageCombat(['boss'], [{ id: 'inferno', up: true }, 'shatter', 'venom', 'supernova', 'waltz'], ([boss]) => {
-      boss.x = 960; boss.y = 302;
+      boss.x = 970; boss.y = 288;
       boss.hp = 71; boss.maxHp = 180; boss.burn = 7; boss.poison = 6; boss.vuln = 2; boss.strength = 3;
-      boss.phase2 = true; boss.intent = { k: 'big', amt: 25 };
+      boss.phase2 = true; boss.toll = 1; boss.intent = { k: 'big', amt: 25 };
       st.combat.turn = 6; st.combat.combo = 3; st.combat.strength = 2; st.combat.energy = 3;
+      st.combat.surge = 100;
       st.combat.bannerT = 0;
       st.effects.push(
-        { kind: 'fireball', x: 300, y: 330, tx: 960, ty: 272, color: '#ff8a3d', age: 0.3, life: 0.42 },
-        { kind: 'slash', x: 960, y: 278, angle: -0.65, color: '#ffe9bd', age: 0.08, life: 0.34 },
-        { kind: 'ring', x: 960, y: 300, color: '#ff5a9d', age: 0.22, life: 0.55 });
-      st.floaters.push({ x: 752, y: 205, str: '-32 CRIT!', color: '#ffd97a', size: 46, age: 0.12, life: 1.25 });
-      st.floaters.push({ x: 585, y: 398, str: '⚡ COMBO ×3 BURST!', color: '#ff8ac2', size: 38, age: 0.12, life: 1.25 });
-      st.floaters.push({ x: 215, y: 252, str: '🛡 +14', color: '#7ab8e8', size: 28, age: 0.25, life: 1.25 });
+        { kind: 'cardghost', inst: { id: 'inferno', up: true },
+          x: 356, y: 572, tx: 970, ty: 258, age: 0.28, life: 0.55 },
+        { kind: 'fireball', x: 300, y: 330, tx: 970, ty: 258, color: '#ff8a3d', age: 0.34, life: 0.42 },
+        { kind: 'slash', x: 970, y: 264, angle: -0.65, color: '#ffe9bd', age: 0.08, life: 0.34 },
+        { kind: 'ring', x: 970, y: 288, color: '#ff5a9d', age: 0.22, life: 0.55 });
+      st.floaters.push({ x: 806, y: 196, str: '-32 CRIT!', color: '#ffd97a', size: 46, age: 0.12, life: 1.25 });
+      st.floaters.push({ x: 528, y: 388, str: '⚡ COMBO ×3 BURST!', color: '#ff8ac2', size: 37, age: 0.12, life: 1.25 });
       for (let i = 0; i < 22; i++) st.particles.push({
         x: boss.x + Math.sin(i * 2.3) * 150, y: boss.y - 60 + Math.cos(i * 1.7) * 115,
         vx: 0, vy: 0, r: 2.5 + (i % 3), color: i % 3 ? '#ff5a2d' : '#7be86a', age: 0.2, life: 1 });
     });
   } else if (kind === 'map') {
     st.floor = 4; st.hp = 51; st.gold = 138; st.relics = ['brasskey', 'venomvial', 'combobell', 'coinpurse'];
+    st.potions = ['ember', 'swift', 'dawn'];
+    st.stats.kills = 9; st.stats.bestCombo = 6;
     st.deck = Array.from({ length: 15 }, () => ({ id: 'strike', up: false }));
     // Mark a believable climbed path.
     let cur = st.map.floors[0][1]; cur.done = true;
@@ -893,18 +1154,22 @@ function setupShot(kind, seed) {
     st.screen = 'map';
   } else if (kind === 'reward') {
     st.floor = 5; st.hp = 44; st.gold = 176;
-    st.relics = ['brasskey', 'venomvial', 'combobell', 'warmcloak'];
+    st.relics = ['brasskey', 'venomvial', 'combobell', 'warmcloak', 'surgelantern'];
+    st.potions = ['ember', 'iron', 'swift'];
     st.deck = Array.from({ length: 16 }, () => ({ id: 'strike', up: false }));
     st.reward = {
-      gold: 68, elite: true, relic: 'combobell',
+      gold: 68, elite: true, relic: 'surgelantern', potion: 'swift',
       cards: [{ id: 'shatter', up: false }, { id: 'guillotine', up: true }, { id: 'toxicrain', up: false }]
     };
     st.screen = 'reward';
   } else if (kind === 'shop' || kind === 'boss') {
-    // v3 fourth frame: the Moth Merchant — cards, relics, heal, card removal.
+    // v4 fourth frame: the Moth Merchant — cards, relics, potion shelf,
+    // heal, card removal and the Fusion Forge (Ember + Ashen preview).
     st.floor = 6; st.hp = 52; st.maxHp = 84; st.gold = 264;
     st.relics = ['brasskey', 'oilheart', 'haggle'];
-    st.deck = Array.from({ length: 17 }, () => ({ id: 'strike', up: false }));
+    st.potions = ['ember'];
+    st.deck = [{ id: 'strike', up: false }, { id: 'guard', up: false },
+      ...Array.from({ length: 15 }, () => ({ id: 'strike', up: false }))];
     st.shop = {
       cards: [
         { id: 'frozen', up: false, sold: false, price: 54 },
@@ -912,10 +1177,12 @@ function setupShot(kind, seed) {
         { id: 'inferno', up: false, sold: false, price: 86 }
       ],
       relics: [
-        { id: 'stunlens', sold: false, price: 101 },
-        { id: 'dawnmantle', sold: false, price: 101 }
+        { id: 'surgelantern', sold: false, price: 101 },
+        { id: 'satchel', sold: false, price: 101 }
       ],
-      healPrice: 32, removePrice: 45
+      healPrice: 32, removePrice: 45,
+      potion: { id: 'swift', sold: false, price: 36 },
+      fusionPrice: 56
     };
     st.screen = 'shop';
   }
@@ -1003,7 +1270,9 @@ window.addEventListener('keydown', (ev) => {
   if (key >= '1' && key <= '9') {
     const i = Number(key) - 1;
     if (i < st.combat.hand.length) clickCard(i);
-  } else if (key === 'e' || key === 'enter') endTurn();
+  } else if ('zxcv'.includes(key)) usePotion('zxcv'.indexOf(key));
+  else if (key === 'f') useSurge();
+  else if (key === 'e' || key === 'enter') endTurn();
   else if (key === 'escape') st.combat.selected = -1;
 });
 
